@@ -1,0 +1,127 @@
+# Manifest reference
+
+`velo.toml` lives at the project root. It is discovered by walking up
+from the current directory; the directory containing it becomes the
+workspace root. Unknown keys are rejected so typos cannot silently
+change behavior.
+
+## `[project]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | string | required | Project name, recorded on runs. |
+| `source_repo` | path | `.` | Git checkout that refs resolve in (relative to the project root). |
+| `license` | string | none | Informational. |
+
+## `[state]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `dir` | path | `.velo` | Workspace directory, relative to the project root. Must resolve inside the root. |
+
+## `[build]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `mode` | `local`, `container`, or a plugin name | `local` | Where the build runs. |
+| `image` | string | none | Container image (required for container mode). |
+| `configure_cmd` | list | none | Optional configure step. Tokens: `@SRC@`, `@BUILD@`. |
+| `build_cmd` | list | none | Build step. Tokens: `@SRC@`, `@BUILD@`, `@THREADS@`. |
+| `targets` | list | `[]` | Informational list of build targets. |
+| `flags` | string | `""` | Extra flags, part of the variant identity. |
+
+`@SRC@` is the exported source tree; `@BUILD@` is the build tree. Both
+paths are absolute on the host in local mode, and under `/scratch/` in
+container mode.
+
+## `[run]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `image` | string | `build.image` | Image used for runs. |
+| `container_workdir` | string | `/scratch/work` | Working directory inside the container. |
+| `src_template` | string | `/scratch/build/{key}.src` | Container path of the source tree. |
+| `build_template` | string | `/scratch/build/{key}` | Container path of the build tree. |
+| `tokens` | table | `{}` | Extra `@KEY@` values for suite rows. |
+
+Templates may use `{key}` and `{sha}`.
+
+## `[metrics]`
+
+Each key names a metric usable in a suite row's `metric=` tag.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `kind` | `wall`, `cpu`, `rss`, `regex`, or a plugin name | `wall` | Parser to use. |
+| `regex` | string | none | Required for `kind="regex"`. |
+| `group` | int | `1` | Capture group of the number. |
+| `unit` | string | `s` | Unit recorded with the sample. |
+| `direction` | `lower` or `higher` | `lower` | Which direction is better. |
+
+Built-ins `wall` and `cpu` are always available.
+
+## `[phases]`
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `order` | list | Phase order for reports. |
+| `extractor` | dotted path | `module:function` called as `fn(workdir, stdout, stderr) -> dict[str, float]`. |
+
+## `[pipeline]`
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `command` | list | Whole-program command. Tokens: `@SRC@`, `@BUILD@`, `@INPUT:id@`, `@THREADS@`. |
+| `workdir` | string | Working directory (defaults to the build tree). |
+
+## `[policy]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `regimes` | list | `["small","large"]` | Allowed regime tags. |
+| `stage_of_record` | table | `{}` | phase -> required stage name. |
+| `require_large_regime` | bool | `true` | Accept only large-regime wins. |
+| `mde_micro` | float | `0.01` | MDE target for `input_id IS NULL` comparisons. |
+| `mde_pipeline` | float | `0.05` | MDE target for comparisons across inputs. |
+| `logbook` | table | see below | decision -> file. |
+
+The default logbook mapping is `accept = IMPROVEMENTS.md`,
+`reject = NEGATIVE.md`, `unresolved = UNRESOLVED.md`.
+
+## `[preflight]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `require_quiet` | bool | `false` | Refuse to start when a matching container runs. |
+| `forbidden_containers` | list | `[]` | Python regexes matched against running container names. |
+
+## Example
+
+```toml
+[project]
+name = "cbench"
+source_repo = "."
+
+[build]
+mode = "local"
+build_cmd = ["cc", "-O2", "-o", "@BUILD@/bench", "@SRC@/bench.c"]
+
+[run]
+tokens = { THREADS = "{threads}" }
+
+[metrics]
+wall = { kind = "wall" }
+cpu = { kind = "cpu" }
+p99 = { regex = "p99_ms=([0-9.]+)", group = 1, unit = "ms" }
+
+[phases]
+order = ["parse", "compute", "write"]
+
+[policy]
+regimes = ["small", "large"]
+stage_of_record = { compute = "compute_large" }
+require_large_regime = true
+
+[preflight]
+require_quiet = false
+```

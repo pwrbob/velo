@@ -1,0 +1,60 @@
+# velo
+
+```
+        __o           measure. tune. ship faster.
+      _ `\<,
+     (*)/ (*)
+```
+
+`velo` is a benchmark harness for people who optimize code. It treats a
+change as an experiment: the baseline and the variant are built from git
+refs, run interleaved on the same machine, compared with formal
+statistics, and recorded as a decision in an append-only logbook.
+
+Everything it produces lives inside the project that uses it, under a
+single `.velo/` directory. Nothing is installed on the host, nothing is
+written to `/tmp`, and the tool never guesses which container is
+"important" — you tell it.
+
+## Concepts
+
+- **Project** — a checkout with a `velo.toml` manifest.
+- **Variant** — a source commit plus build flags and environment. Two
+  variants can share a commit.
+- **Suite** — a `suite.rc` file of benchmark rows (binary, arguments,
+  tags).
+- **Campaign** — one interleaved A/B (or A/B/C) run over a suite.
+- **Comparison** — the statistics of one stage: sample counts, means,
+  speedup, Welch p-value, Cohen's d, minimum detectable effect, verdict.
+- **Decision** — what the project does with a verdict: `accept`,
+  `reject`, or `unresolved`. Decisions are written to append-only
+  files, not edited in place.
+
+## Quick start
+
+```sh
+uv sync
+uv run velo doctor --manifest examples/cbench/velo.toml
+uv run velo campaign --manifest examples/cbench/velo.toml \
+    --suite suite.rc --ref-a HEAD --ref-b HEAD --rounds 2 --reps 2
+uv run velo report --manifest examples/cbench/velo.toml \
+    --run-a 1 --run-b 2
+```
+
+The demos build with the local toolchain and need no Docker. They use
+the velo checkout itself as their source repository, so run them after
+the first commit. Container mode is available when a project wants the
+exact image recorded with the run.
+
+## Documentation
+
+- `docs/concepts.md` — vocabulary and the campaign lifecycle.
+- `docs/profile.md` — the `velo.toml` reference.
+- `docs/plugins.md` — entry points for custom metrics, phases, builds,
+  fixtures, and probes.
+- `docs/methodology.md` — statistics, underpowered runs, logbooks.
+- `docs/self-containment.md` — the workspace rules.
+
+## License
+
+MIT. See `LICENSE`.

@@ -1,0 +1,482 @@
+"""Strict parsing of ``velo.toml``.
+
+Unknown keys are rejected: a typo in a manifest must fail loudly instead
+of silently changing what gets measured.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from velo.workspace import MANIFEST_NAME, Workspace, find_project_root
+
+VALID_MODES = ("local", "container")
+VALID_KINDS = ("wall", "cpu", "rss", "regex")
+VALID_DIRECTIONS = ("lower", "higher")
+
+
+class ConfigError(ValueError):
+    """Raised for an invalid manifest."""
+
+
+@dataclass(frozen=True)
+class MetricConfig:
+    """One entry of the ``[metrics]`` table."""
+
+    name: str
+    kind: str = "wall"
+    regex: str | None = None
+    group: int = 1
+    unit: str = "s"
+    direction: str = "lower"
+
+
+@dataclass(frozen=True)
+class ProjectConfig:
+    """The ``[project]`` table."""
+
+    name: str
+    source_repo: str = "."
+    license: str | None = None
+
+
+@dataclass(frozen=True)
+class BuildConfig:
+    """The ``[build]`` table."""
+
+    mode: str = "local"
+    image: str | None = None
+    configure_cmd: tuple[str, ...] = ()
+    build_cmd: tuple[str, ...] = ()
+    targets: tuple[str, ...] = ()
+    flags: str = ""
+
+
+@dataclass(frozen=True)
+class RunConfig:
+    """The ``[run]`` table."""
+
+    image: str | None = None
+    container_workdir: str = "/scratch/work"
+    src_template: str = "/scratch/build/{key}.src"
+    build_template: str = "/scratch/build/{key}"
+    tokens: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PhasesConfig:
+    """The ``[phases]`` table."""
+
+    order: tuple[str, ...] = ()
+    extractor: str | None = None
+
+
+@dataclass(frozen=True)
+class PipelineConfig:
+    """The ``[pipeline]`` table."""
+
+    command: tuple[str, ...] = ()
+    workdir: str | None = None
+
+
+@dataclass(frozen=True)
+class PolicyConfig:
+    """The ``[policy]`` table."""
+
+    regimes: tuple[str, ...] = ("small", "large")
+    stage_of_record: Mapping[str, str] = field(default_factory=dict)
+    require_large_regime: bool = True
+    mde_micro: float = 0.01
+    mde_pipeline: float = 0.05
+    logbook: Mapping[str, str] = field(
+        default_factory=lambda: {
+            "accept": "IMPROVEMENTS.md",
+            "reject": "NEGATIVE.md",
+            "unresolved": "UNRESOLVED.md",
+        }
+    )
+
+
+@dataclass(frozen=True)
+class PreflightConfig:
+    """The ``[preflight]`` table."""
+
+    require_quiet: bool = False
+    forbidden_containers: tuple[str, ...] = ()
+
+
+BUILTIN_METRICS: dict[str, MetricConfig] = {
+    "wall": MetricConfig(name="wall", kind="wall", unit="s"),
+    "cpu": MetricConfig(name="cpu", kind="cpu", unit="s"),
+}
+
+
+@dataclass(frozen=True)
+class Config:
+    """A fully validated project manifest."""
+
+    workspace: Workspace
+    project: ProjectConfig
+    state_dir: str
+    build: BuildConfig
+    run: RunConfig
+    metrics: Mapping[str, MetricConfig]
+    phases: PhasesConfig
+    pipeline: PipelineConfig
+    policy: PolicyConfig
+    preflight: PreflightConfig
+
+    @property
+    def source_repo(self) -> Path:
+        """Absolute path of the source git checkout."""
+        return (self.workspace.root / self.project.source_repo).resolve()
+
+    @property
+    def config_hash(self) -> str:
+        """Stable hash of the manifest bytes."""
+        data = self.workspace.manifest_path.read_bytes()
+        return hashlib.sha256(data).hexdigest()[:16]
+
+    def metric(self, name: str) -> MetricConfig:
+        """Return a metric definition, falling back to the built-ins."""
+        if name in self.metrics:
+            return self.metrics[name]
+        if name in BUILTIN_METRICS:
+            return BUILTIN_METRICS[name]
+        raise ConfigError(
+            f"unknown metric {name!r}; define it under [metrics] or use"
+            f" one of {sorted(BUILTIN_METRICS)}"
+        )
+
+    @classmethod
+    def load(
+        cls,
+        root: Path | str | None = None,
+        state: str | None = None,
+    ) -> Config:
+        """Load and validate a manifest.
+
+        Args:
+            root: Project root; discovered from the current directory
+                when omitted.
+            state: Optional state directory override.
+
+        Returns:
+            The parsed configuration.
+
+        Raises:
+            ConfigError: On any schema or value problem.
+            WorkspaceError: When the workspace violates self-containment.
+        """
+        project_root = (
+            Path(root).resolve() if root is not None else find_project_root()
+        )
+        path = project_root / MANIFEST_NAME
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            raise ConfigError(f"{path}: {exc}") from exc
+        state_raw = data.get("state", {})
+        if not isinstance(state_raw, dict):
+            raise ConfigError("[state] must be a table")
+        configured_state = state_raw.get("dir")
+        if configured_state is not None and not isinstance(
+            configured_state, str
+        ):
+            raise ConfigError("[state].dir must be a string")
+        ws = Workspace.load(project_root, state or configured_state)
+        return parse_config(data, ws)
+
+    def as_dict(self) -> dict[str, Any]:
+        """Render the parsed configuration as plain data (for hashing)."""
+        return {
+            "project": self.project.name,
+            "state_dir": self.state_dir,
+            "build": {
+                "mode": self.build.mode,
+                "image": self.build.image,
+                "configure_cmd": list(self.build.configure_cmd),
+                "build_cmd": list(self.build.build_cmd),
+                "targets": list(self.build.targets),
+                "flags": self.build.flags,
+            },
+            "run": {
+                "image": self.run.image,
+                "container_workdir": self.run.container_workdir,
+                "src_template": self.run.src_template,
+                "build_template": self.run.build_template,
+                "tokens": dict(self.run.tokens),
+            },
+        }
+
+
+def _unknown(section: str, data: Mapping[str, Any], allowed: set[str]) -> None:
+    extra = sorted(set(data) - allowed)
+    if extra:
+        raise ConfigError(f"[{section}] has unknown keys: {', '.join(extra)}")
+
+
+def _table(data: Mapping[str, Any], key: str, section: str) -> dict[str, Any]:
+    value = data.get(key, {})
+    if not isinstance(value, dict):
+        raise ConfigError(f"[{section}] must be a table")
+    return value
+
+
+def _as_str(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ConfigError(f"{where} must be a non-empty string")
+    return value
+
+
+def _as_opt_str(value: Any, where: str) -> str | None:
+    if value is None:
+        return None
+    return _as_str(value, where)
+
+
+def _as_cmd(value: Any, where: str) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(
+        isinstance(v, str) for v in value
+    ):
+        raise ConfigError(f"{where} must be a list of strings")
+    return tuple(value)
+
+
+def _as_str_list(value: Any, where: str) -> tuple[str, ...]:
+    return _as_cmd(value, where)
+
+
+def _as_float(value: Any, where: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(f"{where} must be a number")
+    return float(value)
+
+
+def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
+    """Validate a decoded manifest.
+
+    Args:
+        data: Decoded TOML mapping.
+        workspace: The workspace the manifest belongs to.
+
+    Returns:
+        The configuration.
+
+    Raises:
+        ConfigError: On any schema or value problem.
+    """
+    _unknown(
+        "velo.toml",
+        data,
+        {
+            "project",
+            "state",
+            "build",
+            "run",
+            "metrics",
+            "phases",
+            "pipeline",
+            "policy",
+            "preflight",
+        },
+    )
+
+    project_raw = _table(data, "project", "project")
+    _unknown("project", project_raw, {"name", "source_repo", "license"})
+    project = ProjectConfig(
+        name=_as_str(project_raw.get("name"), "[project].name"),
+        source_repo=_as_opt_str(project_raw.get("source_repo"), "source_repo")
+        or ".",
+        license=_as_opt_str(project_raw.get("license"), "license"),
+    )
+
+    state_raw = _table(data, "state", "state")
+    _unknown("state", state_raw, {"dir"})
+    state_dir = (
+        _as_opt_str(state_raw.get("dir"), "[state].dir")
+        or workspace.state_dir.name
+    )
+
+    build_raw = _table(data, "build", "build")
+    _unknown(
+        "build",
+        build_raw,
+        {"mode", "image", "configure_cmd", "build_cmd", "targets", "flags"},
+    )
+    build = BuildConfig(
+        mode=_as_opt_str(build_raw.get("mode"), "[build].mode") or "local",
+        image=_as_opt_str(build_raw.get("image"), "[build].image"),
+        configure_cmd=_as_cmd(build_raw.get("configure_cmd"), "configure_cmd"),
+        build_cmd=_as_cmd(build_raw.get("build_cmd"), "build_cmd"),
+        targets=_as_str_list(build_raw.get("targets"), "targets"),
+        flags=_as_opt_str(build_raw.get("flags"), "flags") or "",
+    )
+    if build.mode == "container" and not build.image:
+        raise ConfigError("[build].image is required in container mode")
+
+    run_raw = _table(data, "run", "run")
+    _unknown(
+        "run",
+        run_raw,
+        {
+            "image",
+            "container_workdir",
+            "src_template",
+            "build_template",
+            "tokens",
+        },
+    )
+    tokens_raw = run_raw.get("tokens", {})
+    if not isinstance(tokens_raw, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in tokens_raw.items()
+    ):
+        raise ConfigError("[run].tokens must be a table of strings")
+    run = RunConfig(
+        image=_as_opt_str(run_raw.get("image"), "[run].image") or build.image,
+        container_workdir=_as_opt_str(
+            run_raw.get("container_workdir"), "container_workdir"
+        )
+        or "/scratch/work",
+        src_template=_as_opt_str(run_raw.get("src_template"), "src_template")
+        or "/scratch/build/{key}.src",
+        build_template=_as_opt_str(
+            run_raw.get("build_template"), "build_template"
+        )
+        or "/scratch/build/{key}",
+        tokens={str(k): str(v) for k, v in tokens_raw.items()},
+    )
+
+    metrics_raw = _table(data, "metrics", "metrics")
+    metrics = dict(BUILTIN_METRICS)
+    for name, raw in metrics_raw.items():
+        if not isinstance(raw, dict):
+            raise ConfigError(f"[metrics.{name}] must be a table")
+        _unknown(
+            f"metrics.{name}",
+            raw,
+            {"kind", "regex", "group", "unit", "direction"},
+        )
+        metric = MetricConfig(
+            name=name,
+            kind=_as_opt_str(raw.get("kind"), f"[metrics.{name}].kind")
+            or "wall",
+            regex=_as_opt_str(raw.get("regex"), f"[metrics.{name}].regex"),
+            group=int(
+                _as_float(raw.get("group", 1), f"[metrics.{name}].group")
+            ),
+            unit=_as_opt_str(raw.get("unit"), f"[metrics.{name}].unit") or "s",
+            direction=_as_opt_str(
+                raw.get("direction"), f"[metrics.{name}].direction"
+            )
+            or "lower",
+        )
+        if not metric.kind:
+            raise ConfigError(f"[metrics.{name}].kind must not be empty")
+        if metric.kind == "regex" and not metric.regex:
+            raise ConfigError(
+                f"[metrics.{name}].regex is required for kind='regex'"
+            )
+        if metric.direction not in VALID_DIRECTIONS:
+            raise ConfigError(
+                f"[metrics.{name}].direction must be one of"
+                f" {VALID_DIRECTIONS}"
+            )
+        metrics[name] = metric
+
+    phases_raw = _table(data, "phases", "phases")
+    _unknown("phases", phases_raw, {"order", "extractor"})
+    phases = PhasesConfig(
+        order=_as_str_list(phases_raw.get("order"), "order"),
+        extractor=_as_opt_str(phases_raw.get("extractor"), "extractor"),
+    )
+
+    pipeline_raw = _table(data, "pipeline", "pipeline")
+    _unknown("pipeline", pipeline_raw, {"command", "workdir"})
+    pipeline = PipelineConfig(
+        command=_as_cmd(pipeline_raw.get("command"), "pipeline.command"),
+        workdir=_as_opt_str(pipeline_raw.get("workdir"), "pipeline.workdir"),
+    )
+
+    policy_raw = _table(data, "policy", "policy")
+    _unknown(
+        "policy",
+        policy_raw,
+        {
+            "regimes",
+            "stage_of_record",
+            "require_large_regime",
+            "mde_micro",
+            "mde_pipeline",
+            "logbook",
+        },
+    )
+    regimes = _as_str_list(policy_raw.get("regimes"), "regimes") or (
+        "small",
+        "large",
+    )
+    if not set(regimes) <= {"small", "large"} or not regimes:
+        raise ConfigError(
+            "[policy].regimes must be a non-empty subset of"
+            " ['small', 'large']"
+        )
+    stage_raw = policy_raw.get("stage_of_record", {})
+    if not isinstance(stage_raw, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in stage_raw.items()
+    ):
+        raise ConfigError("[policy].stage_of_record must be a table of strings")
+    logbook_raw = policy_raw.get("logbook", {})
+    if not isinstance(logbook_raw, dict) or not all(
+        isinstance(k, str) and isinstance(v, str)
+        for k, v in logbook_raw.items()
+    ):
+        raise ConfigError("[policy].logbook must be a table of strings")
+    default_logbook = {
+        "accept": "IMPROVEMENTS.md",
+        "reject": "NEGATIVE.md",
+        "unresolved": "UNRESOLVED.md",
+    }
+    default_logbook.update({str(k): str(v) for k, v in logbook_raw.items()})
+    policy = PolicyConfig(
+        regimes=tuple(regimes),
+        stage_of_record={str(k): str(v) for k, v in stage_raw.items()},
+        require_large_regime=bool(policy_raw.get("require_large_regime", True)),
+        mde_micro=_as_float(policy_raw.get("mde_micro", 0.01), "mde_micro"),
+        mde_pipeline=_as_float(
+            policy_raw.get("mde_pipeline", 0.05), "mde_pipeline"
+        ),
+        logbook=default_logbook,
+    )
+    if not (0.0 < policy.mde_micro < 1.0 and 0.0 < policy.mde_pipeline < 1.0):
+        raise ConfigError("MDE targets must be in (0, 1)")
+
+    preflight_raw = _table(data, "preflight", "preflight")
+    _unknown(
+        "preflight", preflight_raw, {"require_quiet", "forbidden_containers"}
+    )
+    preflight = PreflightConfig(
+        require_quiet=bool(preflight_raw.get("require_quiet", False)),
+        forbidden_containers=_as_str_list(
+            preflight_raw.get("forbidden_containers"), "forbidden_containers"
+        ),
+    )
+
+    return Config(
+        workspace=workspace,
+        project=project,
+        state_dir=state_dir,
+        build=build,
+        run=run,
+        metrics=metrics,
+        phases=phases,
+        pipeline=pipeline,
+        policy=policy,
+        preflight=preflight,
+    )

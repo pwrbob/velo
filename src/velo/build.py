@@ -1,0 +1,289 @@
+"""Building a variant from a git ref into a cached build tree.
+
+A variant is ``(source_commit, build_flags, env)``. Its build key hashes
+all three plus the manifest hash, so two experiments that differ only in
+a flag or an environment variable get distinct trees.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import shlex
+import subprocess
+import tarfile
+import tempfile
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from velo import container, plugins
+from velo.config import Config
+from velo.model import Variant
+from velo.tokens import expand
+from velo.workspace import Workspace
+
+logger = logging.getLogger(__name__)
+
+
+class BuildError(RuntimeError):
+    """Raised when a ref cannot be exported or built."""
+
+
+@dataclass(frozen=True)
+class BuildTree:
+    """A built variant.
+
+    Attributes:
+        key: Stable build key.
+        sha: Full source commit.
+        src: Exported source tree on the host.
+        tree: Build tree on the host.
+        variant: The variant this tree belongs to.
+    """
+
+    key: str
+    sha: str
+    src: Path
+    tree: Path
+    variant: Variant
+
+    def binary(self, relative: str) -> Path:
+        """Host path of a binary relative to the build tree."""
+        return self.tree / relative
+
+
+def resolve_ref(repo: Path, ref: str) -> str:
+    """Resolve a git ref to its full commit sha.
+
+    Raises:
+        BuildError: When the ref does not resolve.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", f"{ref}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise BuildError(
+            f"cannot resolve ref {ref!r} in {repo}: {result.stderr}"
+        )
+    return result.stdout.strip()
+
+
+def commit_time(repo: Path, sha: str) -> str | None:
+    """Author date of a commit as ISO 8601, or None."""
+    result = subprocess.run(
+        ["git", "-C", str(repo), "show", "-s", "--format=%aI", sha],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    value = result.stdout.strip()
+    return value or None
+
+
+def build_key(
+    sha: str,
+    *,
+    flags: str = "",
+    env: dict[str, str] | None = None,
+    config_hash: str = "",
+) -> str:
+    """Stable key for a variant's build tree."""
+    payload = json.dumps(
+        {
+            "sha": sha,
+            "flags": flags,
+            "env": dict(sorted((env or {}).items())),
+            "config": config_hash,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def export_source(repo: Path, sha: str, destination: Path, tmp: Path) -> None:
+    """Export a commit's tree to ``destination`` without touching /tmp.
+
+    Args:
+        repo: Source git checkout.
+        sha: Full commit sha.
+        destination: Directory to create and fill.
+        tmp: Workspace scratch directory for the intermediate tarball.
+
+    Raises:
+        BuildError: When git or tar fails.
+    """
+    if destination.is_dir() and any(destination.iterdir()):
+        return
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=tmp, suffix=".tar", delete=False
+    ) as handle:
+        tar_path = Path(handle.name)
+        result = subprocess.run(
+            ["git", "-C", str(repo), "archive", "--format=tar", sha],
+            stdout=handle,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+    if result.returncode != 0:
+        tar_path.unlink(missing_ok=True)
+        raise BuildError(
+            f"git archive {sha[:9]} failed:"
+            f" {result.stderr.decode('utf-8', 'replace')}"
+        )
+    destination.mkdir(exist_ok=True)
+    with tarfile.open(tar_path) as archive:
+        archive.extractall(destination, filter="data")
+    tar_path.unlink(missing_ok=True)
+
+
+def _run_local(
+    argv: list[str], workspace: Workspace, where: str
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            argv,
+            cwd=workspace.root,
+            env=workspace.child_env(),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise BuildError(f"{where}: cannot execute {argv[0]!r}: {exc}") from exc
+
+
+def _tail(proc: subprocess.CompletedProcess[str], lines: int = 20) -> str:
+    text = (proc.stdout or "") + (proc.stderr or "")
+    return "\n".join(text.strip().splitlines()[-lines:])
+
+
+def ensure_built(
+    workspace: Workspace,
+    config: Config,
+    variant: Variant,
+    *,
+    force: bool = False,
+) -> BuildTree:
+    """Ensure a variant is exported and built, returning its tree.
+
+    Args:
+        workspace: Project workspace.
+        config: Project manifest.
+        variant: Variant to build.
+        force: Rebuild even when the marker exists.
+
+    Returns:
+        The built tree.
+
+    Raises:
+        BuildError: When the ref is unknown or the build fails.
+    """
+    if not config.build.build_cmd and not config.build.configure_cmd:
+        raise BuildError("[build] defines no configure_cmd or build_cmd")
+    repo = config.source_repo
+    if not (repo / ".git").exists():
+        raise BuildError(f"source_repo is not a git checkout: {repo}")
+    sha = resolve_ref(repo, variant.ref)
+    flags = variant.build_flags or config.build.flags
+    key = build_key(
+        sha,
+        flags=flags,
+        env=variant.env,
+        config_hash=config.config_hash,
+    )
+    src = workspace.build_dir / f"{key}.src"
+    tree = workspace.build_dir / key
+    marker = tree / ".built"
+    if marker.is_file() and not force:
+        return BuildTree(key=key, sha=sha, src=src, tree=tree, variant=variant)
+
+    workspace.ensure()
+    export_source(repo, sha, src, workspace.tmp_dir)
+    tree.mkdir(parents=True, exist_ok=True)
+
+    threads = str(os.cpu_count() or 1)
+    extra = {
+        name: value.format(key=key, sha=sha, threads=threads)
+        for name, value in config.run.tokens.items()
+    }
+    if config.build.mode == "local":
+        context = {
+            "threads": int(threads),
+            "src": str(src),
+            "build": str(tree),
+            "extra": extra,
+        }
+        for command in (
+            config.build.configure_cmd,
+            config.build.build_cmd,
+        ):
+            if not command:
+                continue
+            argv = [expand(token, **context) for token in command]
+            logger.info("build %s: %s", key, " ".join(argv))
+            proc = _run_local(argv, workspace, f"build {key}")
+            if proc.returncode != 0:
+                raise BuildError(
+                    f"build {key} failed ({' '.join(command)}):\n"
+                    f"{_tail(proc)}"
+                )
+    elif config.build.mode == "container":
+        if not config.build.image:
+            raise BuildError("[build].image is required in container mode")
+        if not container.available():
+            raise BuildError("container mode requires a running docker daemon")
+        container_src = config.run.src_template.format(key=key, sha=sha)
+        container_build = config.run.build_template.format(key=key, sha=sha)
+        context = {
+            "threads": int(threads),
+            "src": container_src,
+            "build": container_build,
+            "extra": extra,
+        }
+        parts: list[str] = []
+        for command in (
+            config.build.configure_cmd,
+            config.build.build_cmd,
+        ):
+            if not command:
+                continue
+            argv = [expand(token, **context) for token in command]
+            parts.append(" ".join(shlex.quote(arg) for arg in argv))
+        script = " && ".join(parts)
+        logger.info("build %s in container: %s", key, script)
+        proc = container.run(
+            config.build.image,
+            script,
+            workspace=workspace,
+            workdir=container_build,
+            env=extra,
+        )
+        if proc.returncode != 0:
+            raise BuildError(f"build {key} failed:\n{_tail(proc)}")
+    else:
+        backend = plugins.load("velo.builders", config.build.mode)
+        backend.build(workspace=workspace, config=config, source=src, tree=tree)
+
+    marker.write_text(
+        json.dumps(
+            {
+                "key": key,
+                "sha": sha,
+                "variant": variant.label,
+                "flags": flags,
+                "built_at": datetime.now(UTC).isoformat(),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return BuildTree(key=key, sha=sha, src=src, tree=tree, variant=variant)

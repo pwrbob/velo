@@ -1,0 +1,234 @@
+"""The campaign driver: build variants, run them interleaved, compare.
+
+One campaign executes a suite over two or more variants in interleaved
+rounds, persists every sample, and writes one comparison per stage
+against the baseline.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+from velo import (
+    analyze,
+    build,
+    container,
+    environment,
+    plugins,
+    preflight,
+    runner,
+)
+from velo.config import Config
+from velo.interleave import interleave_schedule
+from velo.model import BenchRow, Comparison, Variant
+from velo.store import Store
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class CampaignResult:
+    """Identifiers produced by one campaign.
+
+    Attributes:
+        runs: Run id per variant, aligned with the input variant list.
+        trees: Build key per variant label.
+        comparisons: Baseline label -> (stage -> comparison) for every
+            non-baseline variant.
+    """
+
+    runs: list[int]
+    trees: dict[str, str] = field(default_factory=dict)
+    comparisons: dict[str, dict[str, Comparison]] = field(default_factory=dict)
+
+
+def _row_params(rows: list[BenchRow], config: Config) -> dict[str, object]:
+    return {
+        row.name: {
+            "phase": row.phase,
+            "regime": row.regime,
+            "metric": row.metric,
+            "direction": config.metric(row.metric).direction,
+            "mde": row.mde,
+            "guard": row.guard,
+        }
+        for row in rows
+    }
+
+
+def run_campaign(
+    store: Store,
+    config: Config,
+    *,
+    variants: list[Variant],
+    rows: list[BenchRow],
+    rounds: int,
+    reps: int,
+    threads: int,
+    note: str | None = None,
+    allow_shared: bool = False,
+    inputs: Mapping[str, str] | None = None,
+    fixtures: Mapping[str, str] | None = None,
+    gpus: str | None = None,
+    implementation: str = "",
+    granularity: str = "micro",
+    input_set_version: str | None = None,
+) -> CampaignResult:
+    """Run one interleaved campaign.
+
+    Args:
+        store: Benchmark store.
+        config: Project manifest.
+        variants: Baseline first, then one or more alternatives. Labels
+            must be unique.
+        rows: Suite rows.
+        rounds: Interleaved rounds.
+        reps: Repetitions per variant per round.
+        threads: Thread count for ``@THREADS@``.
+        note: Free-form note stored on every run.
+        allow_shared: Skip the quiet-host refusal.
+        inputs: Values for ``@INPUT:<id>@``.
+        fixtures: Values for ``@FIXTURE:<name>@``.
+        gpus: Optional container GPU spec.
+        implementation: Implementation label recorded on runs.
+        granularity: ``micro`` or ``pipeline``.
+        input_set_version: Input set version recorded on runs.
+
+    Returns:
+        The runs, build keys, and comparisons.
+
+    Raises:
+        ValueError: On fewer than two variants or duplicate labels.
+        preflight.PreflightError: When the host is not quiet.
+        build.BuildError: When a variant cannot be built.
+        runner.RunError: When a row fails.
+    """
+    if len(variants) < 2:
+        raise ValueError("a campaign needs a baseline and at least one variant")
+    labels = [variant.label for variant in variants]
+    if len(set(labels)) != len(labels):
+        raise ValueError(f"variant labels must be unique: {labels}")
+    preflight.check(config.preflight, allow_shared)
+
+    workspace = config.workspace
+    workspace.ensure()
+    trees = [
+        build.ensure_built(workspace, config, variant) for variant in variants
+    ]
+
+    digest = (
+        container.image_digest(config.run.image or "")
+        if config.build.mode == "container" and config.run.image
+        else ""
+    )
+    probes = plugins.load_all("velo.probes")
+    identity = environment.host_identity()
+    hardware = store.hardware_id(
+        hostname=str(identity["hostname"]),
+        cpu_model=str(identity["cpu_model"]),
+        cpu_cores=int(identity["cpu_cores"]),
+        ram_bytes=identity["ram_bytes"],
+        gpus_json=str(identity["gpus_json"]),
+    )
+    flags = config.build.flags
+    rows_meta = _row_params(rows, config)
+    run_ids: list[int] = []
+    for variant, tree in zip(variants, trees, strict=True):
+        snapshot = environment.machine_state_json(
+            probes,
+            allow_shared_host=allow_shared,
+            config_hash=config.config_hash,
+            variant=variant.label,
+            build_key=tree.key,
+            build_flags=variant.build_flags or flags,
+        )
+        run_id = store.insert_run(
+            project=config.project.name,
+            source_commit=tree.sha,
+            variant=variant.label,
+            implementation=implementation,
+            granularity=granularity,
+            params_overrides={"rows": rows_meta},
+            bench_image_digest=digest,
+            build_flags=variant.build_flags or flags,
+            config_hash=config.config_hash,
+            hardware_id=hardware,
+            environment=snapshot,
+            input_set_version=input_set_version,
+            status="running",
+            note=note,
+            commit_authored_at=build.commit_time(config.source_repo, tree.sha),
+        )
+        run_ids.append(run_id)
+    by_label = {
+        variant.label: (index, variant, tree)
+        for index, (variant, tree) in enumerate(
+            zip(variants, trees, strict=True)
+        )
+    }
+    schedule = interleave_schedule(rounds, reps, tuple(labels))
+    try:
+        for label, round_number, repetition in schedule:
+            index, variant, tree = by_label[label]
+            for row in rows:
+                sample = runner.run_once(
+                    workspace,
+                    config,
+                    tree,
+                    row,
+                    threads=threads,
+                    inputs=inputs,
+                    fixtures=fixtures,
+                    gpus=gpus,
+                )
+                store.insert_sample(
+                    run_id=run_ids[index],
+                    stage=sample.stage,
+                    binary=row.binary,
+                    value=sample.value,
+                    wall_seconds=sample.wall,
+                    cpu_seconds=sample.cpu,
+                    throughput=sample.throughput,
+                    metric=sample.metric,
+                    unit=sample.unit,
+                    exit_status=sample.exit_code,
+                )
+                logger.debug(
+                    "round %d rep %d %s %s: %.6g %s",
+                    round_number,
+                    repetition,
+                    label,
+                    sample.stage,
+                    sample.value,
+                    sample.unit,
+                )
+    except Exception:
+        for run_id in run_ids:
+            store.finish_run(run_id, "failed")
+        raise
+    for run_id in run_ids:
+        store.finish_run(run_id, "finished")
+
+    stage_meta = analyze.stage_meta_from_rows(rows, config)
+    baseline = run_ids[0]
+    comparisons: dict[str, dict[str, Comparison]] = {}
+    for index, variant in enumerate(variants[1:], start=1):
+        comparisons[variant.label] = analyze.compare_runs(
+            store,
+            baseline,
+            run_ids[index],
+            stage_meta=stage_meta,
+            alpha=0.05,
+            mde_micro=config.policy.mde_micro,
+            mde_pipeline=config.policy.mde_pipeline,
+        )
+    return CampaignResult(
+        runs=run_ids,
+        trees={
+            variant.label: tree.key
+            for variant, tree in zip(variants, trees, strict=True)
+        },
+        comparisons=comparisons,
+    )

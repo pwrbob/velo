@@ -1,0 +1,3 @@
+# Two regimes of the same workload.
+small = bench --workload 2000000 | phase=compute regime=small
+large = bench --workload 8000000 | phase=compute regime=large

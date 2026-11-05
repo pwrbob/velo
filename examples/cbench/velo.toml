@@ -1,0 +1,26 @@
+[project]
+name = "cbench"
+source_repo = "../.."
+
+[state]
+dir = ".velo"
+
+[build]
+mode = "local"
+build_cmd = ["cc", "-O2", "-o", "@BUILD@/bench", "@SRC@/examples/cbench/bench.c"]
+
+[run]
+tokens = { THREADS = "{threads}" }
+
+[metrics]
+wall = { kind = "wall" }
+cpu = { kind = "cpu" }
+
+[policy]
+regimes = ["small", "large"]
+stage_of_record = { compute = "large" }
+require_large_regime = true
+
+[preflight]
+require_quiet = false
+forbidden_containers = []

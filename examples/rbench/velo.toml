@@ -1,0 +1,21 @@
+[project]
+name = "rbench"
+source_repo = "../.."
+
+[state]
+dir = ".velo"
+
+[build]
+mode = "local"
+build_cmd = [
+    "cargo", "build", "--release",
+    "--manifest-path", "@SRC@/examples/rbench/Cargo.toml",
+    "--target-dir", "@BUILD@/target",
+]
+
+[metrics]
+wall = { kind = "wall" }
+
+[policy]
+regimes = ["small", "large"]
+require_large_regime = true
