@@ -55,6 +55,7 @@ class BuildConfig:
     build_cmd: tuple[str, ...] = ()
     targets: tuple[str, ...] = ()
     flags: str = ""
+    env: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ class RunConfig:
     src_template: str = "/scratch/build/{key}.src"
     build_template: str = "/scratch/build/{key}"
     tokens: Mapping[str, str] = field(default_factory=dict)
+    env: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -204,6 +206,7 @@ class Config:
                 "build_cmd": list(self.build.build_cmd),
                 "targets": list(self.build.targets),
                 "flags": self.build.flags,
+                "env": dict(self.build.env),
             },
             "run": {
                 "image": self.run.image,
@@ -211,6 +214,7 @@ class Config:
                 "src_template": self.run.src_template,
                 "build_template": self.run.build_template,
                 "tokens": dict(self.run.tokens),
+                "env": dict(self.run.env),
             },
         }
 
@@ -252,6 +256,16 @@ def _as_cmd(value: Any, where: str) -> tuple[str, ...]:
 
 def _as_str_list(value: Any, where: str) -> tuple[str, ...]:
     return _as_cmd(value, where)
+
+
+def _env_table(value: Any, where: str) -> dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+    ):
+        raise ConfigError(f"{where} must be a table of strings")
+    return {str(k): str(v) for k, v in value.items()}
 
 
 def _as_float(value: Any, where: str) -> float:
@@ -309,7 +323,15 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
     _unknown(
         "build",
         build_raw,
-        {"mode", "image", "configure_cmd", "build_cmd", "targets", "flags"},
+        {
+            "mode",
+            "image",
+            "configure_cmd",
+            "build_cmd",
+            "targets",
+            "flags",
+            "env",
+        },
     )
     build = BuildConfig(
         mode=_as_opt_str(build_raw.get("mode"), "[build].mode") or "local",
@@ -318,6 +340,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
         build_cmd=_as_cmd(build_raw.get("build_cmd"), "build_cmd"),
         targets=_as_str_list(build_raw.get("targets"), "targets"),
         flags=_as_opt_str(build_raw.get("flags"), "flags") or "",
+        env=_env_table(build_raw.get("env"), "[build].env"),
     )
     if build.mode == "container" and not build.image:
         raise ConfigError("[build].image is required in container mode")
@@ -332,6 +355,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
             "src_template",
             "build_template",
             "tokens",
+            "env",
         },
     )
     tokens_raw = run_raw.get("tokens", {})
@@ -352,6 +376,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
         )
         or "/scratch/build/{key}",
         tokens={str(k): str(v) for k, v in tokens_raw.items()},
+        env=_env_table(run_raw.get("env"), "[run].env"),
     )
 
     metrics_raw = _table(data, "metrics", "metrics")

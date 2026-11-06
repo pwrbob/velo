@@ -68,10 +68,16 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
 
 
 def _variants(args: argparse.Namespace) -> list[Variant]:
-    items = [Variant(ref=args.ref_a, label="baseline")]
-    items.append(Variant(ref=args.ref_b, label="variant"))
+    items = [
+        Variant(ref=args.ref_a, label="baseline", build_flags=args.flags_a),
+        Variant(ref=args.ref_b, label="variant", build_flags=args.flags_b),
+    ]
+    extra_flags = getattr(args, "flags_c", None) or []
     for index, ref in enumerate(getattr(args, "ref_c", None) or [], start=3):
-        items.append(Variant(ref=ref, label=f"variant-{index}"))
+        flags = extra_flags[index - 3] if index - 3 < len(extra_flags) else ""
+        items.append(
+            Variant(ref=ref, label=f"variant-{index}", build_flags=flags)
+        )
     return items
 
 
@@ -584,6 +590,14 @@ def _add_variants(parser: argparse.ArgumentParser) -> None:
         action="append",
         default=[],
         help="additional variant ref (repeatable)",
+    )
+    parser.add_argument("--flags-a", default="", help="build flags for A")
+    parser.add_argument("--flags-b", default="", help="build flags for B")
+    parser.add_argument(
+        "--flags-c",
+        action="append",
+        default=[],
+        help="build flags for each --ref-c (repeatable)",
     )
     parser.add_argument("--implementation", default="")
 

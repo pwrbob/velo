@@ -59,3 +59,30 @@ def test_bad_regime_is_rejected(project: Path) -> None:
 def test_config_hash_is_stable(project: Path) -> None:
     first = Config.load(project).config_hash
     assert first == Config.load(project).config_hash
+
+
+def test_env_tables(project: Path) -> None:
+    manifest = project / "velo.toml"
+    text = manifest.read_text(encoding="utf-8").replace(
+        '[build]\nmode = "local"',
+        '[build]\nmode = "local"\nenv = { BUILD_ONLY = "1" }',
+    )
+    text = text.replace(
+        "[run]\ntokens",
+        '[run]\nenv = { RUN_ONLY = "2" }\ntokens',
+    )
+    manifest.write_text(text, encoding="utf-8")
+    config = Config.load(project)
+    assert config.build.env == {"BUILD_ONLY": "1"}
+    assert config.run.env == {"RUN_ONLY": "2"}
+
+
+def test_bad_env_table_is_rejected(project: Path) -> None:
+    manifest = project / "velo.toml"
+    text = manifest.read_text(encoding="utf-8").replace(
+        '[build]\nmode = "local"',
+        '[build]\nmode = "local"\nenv = { BAD = 1 }',
+    )
+    manifest.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match="table of strings"):
+        Config.load(project)

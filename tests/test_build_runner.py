@@ -52,3 +52,44 @@ def test_regex_metric_from_run(project: Path) -> None:
     sample = runner.run_once(config.workspace, config, tree, row, threads=1)
     assert sample.value > 0
     assert sample.unit == "ops"
+
+
+def test_build_flags_and_env_tokens(project: Path) -> None:
+    from conftest import git
+
+    (project / "probe.sh").write_text(
+        '#!/bin/sh\nprintf "%s|%s" "$1" "$FLAG_VALUE" > "$2/probe.txt"\n',
+        encoding="utf-8",
+    )
+    manifest = project / "velo.toml"
+    text = manifest.read_text(encoding="utf-8")
+    text = text.replace(
+        '[build]\nmode = "local"',
+        '[build]\nmode = "local"\nenv = { FLAG_VALUE = "from-env" }',
+    )
+    text = text.replace(
+        'build_cmd = ["cc", "-O2", "-o", "@BUILD@/bench", "@SRC@/bench.c"]',
+        'build_cmd = ["sh", "probe.sh", "@FLAGS@", "@BUILD@"]',
+    )
+    manifest.write_text(text, encoding="utf-8")
+    git(project, "add", ".")
+    git(
+        project,
+        "-c",
+        "user.email=dev@example.com",
+        "-c",
+        "user.name=dev",
+        "commit",
+        "-q",
+        "-m",
+        "probe",
+    )
+    config = Config.load(project)
+    tree = build.ensure_built(
+        config.workspace,
+        config,
+        Variant(ref="HEAD", label="flags", build_flags="-O9"),
+    )
+    assert (tree.tree / "probe.txt").read_text(encoding="utf-8") == (
+        "-O9|from-env"
+    )

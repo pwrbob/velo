@@ -26,9 +26,10 @@ change behavior.
 | `mode` | `local`, `container`, or a plugin name | `local` | Where the build runs. |
 | `image` | string | none | Container image (required for container mode). |
 | `configure_cmd` | list | none | Optional configure step. Tokens: `@SRC@`, `@BUILD@`. |
-| `build_cmd` | list | none | Build step. Tokens: `@SRC@`, `@BUILD@`, `@THREADS@`. |
+| `build_cmd` | list | none | Build step. Tokens: `@SRC@`, `@BUILD@`, `@THREADS@`, `@FLAGS@`. |
 | `targets` | list | `[]` | Informational list of build targets. |
-| `flags` | string | `""` | Extra flags, part of the variant identity. |
+| `flags` | string | `""` | Default build flags, part of the variant identity. |
+| `env` | table | `{}` | Environment variables for build commands. |
 
 `@SRC@` is the exported source tree; `@BUILD@` is the build tree. Both
 paths are absolute on the host in local mode, and under `/scratch/` in
@@ -43,6 +44,7 @@ container mode.
 | `src_template` | string | `/scratch/build/{key}.src` | Container path of the source tree. |
 | `build_template` | string | `/scratch/build/{key}` | Container path of the build tree. |
 | `tokens` | table | `{}` | Extra `@KEY@` values for suite rows. |
+| `env` | table | `{}` | Environment variables for run commands. |
 
 Templates may use `{key}` and `{sha}`.
 

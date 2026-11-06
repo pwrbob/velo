@@ -145,13 +145,16 @@ def export_source(repo: Path, sha: str, destination: Path, tmp: Path) -> None:
 
 
 def _run_local(
-    argv: list[str], workspace: Workspace, where: str
+    argv: list[str],
+    workspace: Workspace,
+    where: str,
+    extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
             argv,
             cwd=workspace.root,
-            env=workspace.child_env(),
+            env=workspace.child_env(extra_env),
             capture_output=True,
             text=True,
             check=False,
@@ -214,6 +217,7 @@ def ensure_built(
         name: value.format(key=key, sha=sha, threads=threads)
         for name, value in config.run.tokens.items()
     }
+    extra["FLAGS"] = flags
     if config.build.mode == "local":
         context = {
             "threads": int(threads),
@@ -229,7 +233,12 @@ def ensure_built(
                 continue
             argv = [expand(token, **context) for token in command]
             logger.info("build %s: %s", key, " ".join(argv))
-            proc = _run_local(argv, workspace, f"build {key}")
+            proc = _run_local(
+                argv,
+                workspace,
+                f"build {key}",
+                dict(config.build.env),
+            )
             if proc.returncode != 0:
                 raise BuildError(
                     f"build {key} failed ({' '.join(command)}):\n"
@@ -264,7 +273,7 @@ def ensure_built(
             script,
             workspace=workspace,
             workdir=container_build,
-            env=extra,
+            env=dict(config.build.env),
         )
         if proc.returncode != 0:
             raise BuildError(f"build {key} failed:\n{_tail(proc)}")

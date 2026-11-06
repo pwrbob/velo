@@ -80,6 +80,7 @@ def run_pipeline_once(
         name: value.format(key=tree.key, sha=tree.sha, threads=threads)
         for name, value in config.run.tokens.items()
     }
+    extra["FLAGS"] = tree.variant.build_flags or config.build.flags
     args = [
         expand(
             token,
@@ -95,7 +96,7 @@ def run_pipeline_once(
                 else str(tree.tree)
             ),
             inputs=inputs,
-            env=workspace.child_env(),
+            env=workspace.child_env(dict(config.run.env)),
             extra=extra,
         )
         for token in config.pipeline.command
@@ -111,7 +112,7 @@ def run_pipeline_once(
             " ".join(shlex.quote(arg) for arg in args),
             workspace=workspace,
             workdir=_workdir(config, tree),
-            env=extra,
+            env=dict(config.run.env),
             gpus=gpus,
         )
     else:
@@ -119,7 +120,7 @@ def run_pipeline_once(
             proc = subprocess.run(
                 args,
                 cwd=workspace.root,
-                env=workspace.child_env(extra),
+                env=workspace.child_env(dict(config.run.env)),
                 capture_output=True,
                 text=True,
                 check=False,
