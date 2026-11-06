@@ -21,15 +21,15 @@ def test_busy_cpu_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_busy_container_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        preflight, "matching_containers", lambda patterns: ["worker-1"]
+        preflight, "matching_containers", lambda patterns: ["busy-container"]
     )
-    with pytest.raises(preflight.PreflightError, match="worker-1"):
-        preflight.check(PreflightConfig(forbidden_containers=("worker",)))
+    with pytest.raises(preflight.PreflightError, match="busy-container"):
+        preflight.check(PreflightConfig(forbidden_containers=("busy",)))
 
 
 def test_force_bypasses_every_check(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        preflight, "matching_containers", lambda patterns: ["worker-1"]
+        preflight, "matching_containers", lambda patterns: ["busy-container"]
     )
     monkeypatch.setattr(preflight, "cpu_busy_percent", lambda seconds: 99.0)
     preflight.check(PreflightConfig(), force=True)
