@@ -50,3 +50,21 @@ def test_build_accepts_flags(project: Path) -> None:
         )
         == 0
     )
+
+
+def test_parse_env_pairs() -> None:
+    from velo.cli import _parse_env
+
+    assert _parse_env(["A=1", "B=x=y"]) == {"A": "1", "B": "x=y"}
+    assert _parse_env(None) == {}
+
+
+def test_parse_env_rejects_bad_pair() -> None:
+    from velo.cli import _parse_env
+
+    try:
+        _parse_env(["novalue"])
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("expected SystemExit")

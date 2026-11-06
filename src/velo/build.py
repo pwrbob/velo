@@ -196,6 +196,7 @@ def ensure_built(
         raise BuildError(f"source_repo is not a git checkout: {repo}")
     sha = resolve_ref(repo, variant.ref)
     flags = variant.build_flags or config.build.flags
+    build_env = {**config.build.env, **variant.env}
     key = build_key(
         sha,
         flags=flags,
@@ -224,6 +225,7 @@ def ensure_built(
             "src": str(src),
             "build": str(tree),
             "extra": extra,
+            "env": workspace.child_env(build_env),
         }
         for command in (
             config.build.configure_cmd,
@@ -237,7 +239,7 @@ def ensure_built(
                 argv,
                 workspace,
                 f"build {key}",
-                dict(config.build.env),
+                build_env,
             )
             if proc.returncode != 0:
                 raise BuildError(
@@ -256,6 +258,7 @@ def ensure_built(
             "src": container_src,
             "build": container_build,
             "extra": extra,
+            "env": build_env,
         }
         parts: list[str] = []
         for command in (
@@ -273,7 +276,7 @@ def ensure_built(
             script,
             workspace=workspace,
             workdir=container_build,
-            env=dict(config.build.env),
+            env=build_env,
         )
         if proc.returncode != 0:
             raise BuildError(f"build {key} failed:\n{_tail(proc)}")

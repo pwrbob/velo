@@ -106,6 +106,7 @@ def ensure_fixture(
     if marker.is_file():
         return out
     out.mkdir(parents=True, exist_ok=True)
+    build_env = {**config.build.env, **tree.variant.env}
     extra = {
         "OUT": str(out),
         "FLAGS": tree.variant.build_flags or config.build.flags,
@@ -126,7 +127,7 @@ def ensure_fixture(
                 if config.build.mode == "container"
                 else str(tree.tree)
             ),
-            env=workspace.child_env(dict(config.build.env)),
+            env=workspace.child_env(build_env),
             extra=extra,
         )
         for token in spec.command
@@ -139,14 +140,14 @@ def ensure_fixture(
             " ".join(shlex.quote(arg) for arg in args),
             workspace=workspace,
             workdir=config.run.container_workdir,
-            env=dict(config.build.env),
+            env=build_env,
         )
     else:
         try:
             proc = subprocess.run(
                 args,
                 cwd=workspace.root,
-                env=workspace.child_env(dict(config.build.env)),
+                env=workspace.child_env(build_env),
                 capture_output=True,
                 text=True,
                 check=False,

@@ -99,7 +99,12 @@ def _run(
     gpus: str | None,
     extra_env: Mapping[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], float, float | None]:
-    env = workspace.child_env({**config.run.env, **dict(extra_env or {})})
+    run_env = {
+        **config.run.env,
+        **tree.variant.env,
+        **dict(extra_env or {}),
+    }
+    env = workspace.child_env(run_env)
     start = time.monotonic()
     measured_wall: float | None = None
     if config.build.mode == "container":
@@ -126,7 +131,7 @@ def _run(
                 script,
                 workspace=workspace,
                 workdir=config.run.container_workdir,
-                env={**config.run.env, **dict(extra_env or {})},
+                env=run_env,
                 gpus=gpus,
             )
             times_path = run_dir / "times.txt"
@@ -220,7 +225,7 @@ def run_once(
             ),
             inputs=inputs,
             fixtures=fixtures,
-            env=workspace.child_env(dict(config.run.env)),
+            env=workspace.child_env({**config.run.env, **tree.variant.env}),
             extra=extra,
         )
         for arg in row.args

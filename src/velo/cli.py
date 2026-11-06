@@ -67,10 +67,30 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _parse_env(values: list[str] | None) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for value in values or []:
+        key, sep, val = value.partition("=")
+        if not sep or not key:
+            raise SystemExit(f"--env must be KEY=VALUE, got {value!r}")
+        env[key] = val
+    return env
+
+
 def _variants(args: argparse.Namespace) -> list[Variant]:
     items = [
-        Variant(ref=args.ref_a, label="baseline", build_flags=args.flags_a),
-        Variant(ref=args.ref_b, label="variant", build_flags=args.flags_b),
+        Variant(
+            ref=args.ref_a,
+            label="baseline",
+            build_flags=args.flags_a,
+            env=_parse_env(getattr(args, "env_a", None)),
+        ),
+        Variant(
+            ref=args.ref_b,
+            label="variant",
+            build_flags=args.flags_b,
+            env=_parse_env(getattr(args, "env_b", None)),
+        ),
     ]
     extra_flags = getattr(args, "flags_c", None) or []
     for index, ref in enumerate(getattr(args, "ref_c", None) or [], start=3):
@@ -599,6 +619,18 @@ def _add_variants(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--flags-a", default="", help="build flags for A")
     parser.add_argument("--flags-b", default="", help="build flags for B")
+    parser.add_argument(
+        "--env-a",
+        action="append",
+        default=[],
+        help="KEY=VALUE build environment for A (repeatable)",
+    )
+    parser.add_argument(
+        "--env-b",
+        action="append",
+        default=[],
+        help="KEY=VALUE build environment for B (repeatable)",
+    )
     parser.add_argument(
         "--flags-c",
         action="append",

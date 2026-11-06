@@ -93,3 +93,43 @@ def test_build_flags_and_env_tokens(project: Path) -> None:
     assert (tree.tree / "probe.txt").read_text(encoding="utf-8") == (
         "-O9|from-env"
     )
+
+
+def test_variant_env_changes_build_key_and_output(project: Path) -> None:
+    from conftest import git
+
+    (project / "probe.sh").write_text(
+        '#!/bin/sh\nprintf "%s" "$FLAG_VALUE" > "$2/probe.txt"\n',
+        encoding="utf-8",
+    )
+    manifest = project / "velo.toml"
+    text = manifest.read_text(encoding="utf-8").replace(
+        'build_cmd = ["cc", "-O2", "-o", "@BUILD@/bench", "@SRC@/bench.c"]',
+        'build_cmd = ["sh", "probe.sh", "", "@BUILD@"]',
+    )
+    manifest.write_text(text, encoding="utf-8")
+    git(project, "add", ".")
+    git(
+        project,
+        "-c",
+        "user.email=dev@example.com",
+        "-c",
+        "user.name=dev",
+        "commit",
+        "-q",
+        "-m",
+        "variant env probe",
+    )
+    config = Config.load(project)
+    default = build.ensure_built(
+        config.workspace, config, Variant(ref="HEAD", label="default")
+    )
+    env_tree = build.ensure_built(
+        config.workspace,
+        config,
+        Variant(ref="HEAD", label="env", env={"FLAG_VALUE": "variant-env"}),
+    )
+    assert default.key != env_tree.key
+    assert (env_tree.tree / "probe.txt").read_text(encoding="utf-8") == (
+        "variant-env"
+    )

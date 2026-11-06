@@ -96,7 +96,7 @@ def run_pipeline_once(
                 else str(tree.tree)
             ),
             inputs=inputs,
-            env=workspace.child_env(dict(config.run.env)),
+            env=workspace.child_env({**config.run.env, **tree.variant.env}),
             extra=extra,
         )
         for token in config.pipeline.command
@@ -112,7 +112,7 @@ def run_pipeline_once(
             " ".join(shlex.quote(arg) for arg in args),
             workspace=workspace,
             workdir=_workdir(config, tree),
-            env=dict(config.run.env),
+            env={**config.run.env, **tree.variant.env},
             gpus=gpus,
         )
     else:
@@ -120,7 +120,7 @@ def run_pipeline_once(
             proc = subprocess.run(
                 args,
                 cwd=workspace.root,
-                env=workspace.child_env(dict(config.run.env)),
+                env=workspace.child_env({**config.run.env, **tree.variant.env}),
                 capture_output=True,
                 text=True,
                 check=False,
