@@ -407,6 +407,18 @@ class Store:
         return int(cur.lastrowid or 0)
 
     # -- maintenance ------------------------------------------------
+    def fail_orphan_runs(self) -> int:
+        """Mark every still-running run failed; return how many."""
+        cur = self.conn.execute(
+            "UPDATE benchmark_runs"
+            " SET status = 'failed', finished_at = datetime('now'),"
+            " note = COALESCE(note || ' | ', '')"
+            " || 'marked failed by db repair'"
+            " WHERE status = 'running'"
+        )
+        self.conn.commit()
+        return int(cur.rowcount or 0)
+
     def truncate_all(self) -> None:
         """Delete every row; used by tests."""
         for table in (

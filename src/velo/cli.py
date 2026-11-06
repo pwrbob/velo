@@ -202,6 +202,9 @@ def _cmd_db(args: argparse.Namespace) -> int:
     elif args.action == "dump":
         for run in store.dump():
             print(json.dumps(run, default=str))
+    elif args.action == "repair":
+        count = store.fail_orphan_runs()
+        print(f"marked {count} orphan run(s) failed")
     store.close()
     return 0
 
@@ -508,7 +511,9 @@ def build_parser() -> argparse.ArgumentParser:
         _add_common(subparser)
         subparser.set_defaults(func=func)
 
-    sub.choices["db"].add_argument("action", choices=["init", "path", "dump"])
+    sub.choices["db"].add_argument(
+        "action", choices=["init", "path", "dump", "repair"]
+    )
 
     build_parser = sub.choices["build"]
     build_parser.add_argument("--ref", required=True)

@@ -76,3 +76,31 @@ def test_duplicate_labels_are_rejected(project: Path) -> None:
         raise AssertionError("expected ValueError")
     finally:
         store.close()
+
+
+def test_campaign_refuses_when_locked(project: Path) -> None:
+    import pytest
+
+    from velo.workspace import WorkspaceLocked
+
+    config = Config.load(project)
+    rows = load_suite(
+        project / "suite.rc",
+        metrics=config.metrics,
+        regimes=config.policy.regimes,
+    )
+    store = Store(config.workspace.db_path)
+    with config.workspace.lock("campaign"), pytest.raises(WorkspaceLocked):
+        campaign.run_campaign(
+            store,
+            config,
+            variants=[
+                Variant(ref="HEAD", label="a"),
+                Variant(ref="HEAD", label="b"),
+            ],
+            rows=rows,
+            rounds=1,
+            reps=1,
+            threads=1,
+        )
+    store.close()

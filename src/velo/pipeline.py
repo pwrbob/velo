@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from importlib import import_module
 
 from velo import analyze, build, container, environment, plugins, preflight
-from velo.campaign import CampaignResult
+from velo.campaign import CampaignResult, serialized_campaign
 from velo.config import Config
 from velo.interleave import interleave_schedule
 from velo.model import Comparison, Variant
@@ -145,6 +145,7 @@ def run_pipeline_once(
     return wall, proc.returncode, phases, tail
 
 
+@serialized_campaign
 def run_pipeline_campaign(
     store: Store,
     config: Config,

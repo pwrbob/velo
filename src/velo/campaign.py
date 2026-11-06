@@ -7,9 +7,11 @@ against the baseline.
 
 from __future__ import annotations
 
+import functools
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from velo import (
     analyze,
@@ -58,6 +60,19 @@ def _row_params(rows: list[BenchRow], config: Config) -> dict[str, object]:
     }
 
 
+def serialized_campaign(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Run a campaign under the workspace campaign lock."""
+
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        config: Config = kwargs.get("config") or args[1]
+        with config.workspace.lock("campaign"):
+            return func(*args, **kwargs)
+
+    return wrapper
+
+
+@serialized_campaign
 def run_campaign(
     store: Store,
     config: Config,

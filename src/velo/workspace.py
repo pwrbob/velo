@@ -8,7 +8,10 @@ directory or the global temp directory.
 
 from __future__ import annotations
 
+import fcntl
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +27,10 @@ FORBIDDEN_ROOTS = (
 
 class WorkspaceError(RuntimeError):
     """Raised when a workspace path violates the self-containment rules."""
+
+
+class WorkspaceLocked(WorkspaceError):
+    """Raised when another process holds the workspace lock."""
 
 
 def _is_within(path: Path, root: Path) -> bool:
@@ -222,6 +229,30 @@ class Workspace:
         if extra:
             env.update(extra)
         return env
+
+    @contextmanager
+    def lock(self, name: str = "campaign") -> Iterator[None]:
+        """Take an exclusive, non-blocking lock in the workspace.
+
+        Args:
+            name: Lock name; campaigns use ``campaign``.
+
+        Raises:
+            WorkspaceLocked: When another process holds the same lock.
+        """
+        self.ensure()
+        path = self.state_dir / f"{name}.lock"
+        handle = path.open("w", encoding="utf-8")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            handle.close()
+            raise WorkspaceLocked(f"another velo process holds {path}") from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+            handle.close()
 
     def relative(self, path: Path) -> str:
         """Render a path relative to the project root when possible."""

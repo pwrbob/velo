@@ -106,3 +106,18 @@ def test_decision_and_projection(tmp_path: Path) -> None:
     store.truncate_all()
     assert store.fetch_runs() == []
     store.close()
+
+
+def test_fail_orphan_runs(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    hardware = store.hardware_id("host", "cpu", 4)
+    run = store.insert_run(
+        project="demo",
+        source_commit="c" * 40,
+        variant="v",
+        hardware_id=hardware,
+    )
+    assert store.fail_orphan_runs() == 1
+    assert store.fetch_run(run)["status"] == "failed"
+    assert store.fail_orphan_runs() == 0
+    store.close()

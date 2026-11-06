@@ -51,3 +51,19 @@ def test_check_environment_is_clean(project: Path) -> None:
 def test_ambient_temp_root_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(WorkspaceError):
         Workspace.load(Path("/tmp"), state="/tmp/velo-state")
+
+
+def test_workspace_lock_is_exclusive(project: Path) -> None:
+    from velo.workspace import WorkspaceLocked
+
+    workspace = Workspace.load(project)
+    with workspace.lock("campaign"):
+        second = workspace.lock("campaign")
+        try:
+            second.__enter__()
+        except WorkspaceLocked:
+            pass
+        else:
+            raise AssertionError("expected WorkspaceLocked")
+    with workspace.lock("campaign"):
+        pass
