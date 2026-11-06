@@ -43,7 +43,7 @@ def measure(
     stdout: str,
     stderr: str,
     wall: float,
-    cpu: float,
+    cpu: float | None,
 ) -> Measurement:
     """Parse one measurement for a metric definition.
 
@@ -63,6 +63,11 @@ def measure(
     if metric.kind == "wall":
         return Measurement(value=wall, unit=metric.unit or "s")
     if metric.kind == "cpu":
+        if cpu is None:
+            raise MetricError(
+                f"metric {metric.name!r}: CPU time is unavailable for"
+                " this run"
+            )
         return Measurement(value=cpu, unit=metric.unit or "s")
     if metric.kind == "rss":
         match = RSS_RE.search(stderr)

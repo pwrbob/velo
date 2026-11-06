@@ -26,7 +26,7 @@ from typing import cast
 
 from velo.model import BenchRow
 
-TAG_KEYS = ("phase", "regime", "metric", "mde", "guard")
+TAG_KEYS = ("phase", "regime", "metric", "mde", "guard", "ok_exit")
 
 
 class SuiteError(ValueError):
@@ -65,6 +65,14 @@ def _parse_tags(
                     f" defined: {sorted(metrics)}"
                 )
             tags[key] = value
+        elif key == "ok_exit":
+            try:
+                codes = tuple(int(part) for part in value.split(",") if part)
+            except ValueError as exc:
+                raise SuiteError(f"{where}: bad ok_exit {value!r}") from exc
+            if not codes:
+                raise SuiteError(f"{where}: ok_exit must list codes")
+            tags[key] = codes
         elif key == "mde":
             try:
                 target = float(value)
@@ -139,6 +147,7 @@ def parse_suite(
                 metric=str(tags.get("metric", "wall")),
                 mde=float(cast(float, tags["mde"])) if "mde" in tags else None,
                 guard=bool(tags.get("guard", False)),
+                ok_exit=cast(tuple[int, ...], tags.get("ok_exit", (0,))),
             )
         )
     if not rows:

@@ -63,3 +63,17 @@ def test_tokens_expand() -> None:
 def test_missing_token_raises() -> None:
     with pytest.raises(TokenError, match="THREADS"):
         expand("@THREADS@")
+
+
+def test_ok_exit_codes() -> None:
+    rows = parse_suite("a = bin | ok_exit=0,10\n", metrics=METRICS)
+    assert rows[0].ok_exit == (0, 10)
+
+
+def test_bad_ok_exit_is_rejected() -> None:
+    try:
+        parse_suite("a = bin | ok_exit=x\n", metrics=METRICS)
+    except SuiteError as exc:
+        assert "ok_exit" in str(exc)
+    else:
+        raise AssertionError("expected SuiteError")

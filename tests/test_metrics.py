@@ -34,3 +34,13 @@ def test_rss_metric() -> None:
     assert (
         measure(metric, stdout="", stderr=stderr, wall=1, cpu=1).value == 12345
     )
+
+
+def test_cpu_metric_requires_cpu_time() -> None:
+    metric = MetricConfig(name="cpu", kind="cpu")
+    try:
+        measure(metric, stdout="", stderr="", wall=1.0, cpu=None)
+    except MetricError as exc:
+        assert "unavailable" in str(exc)
+    else:
+        raise AssertionError("expected MetricError")

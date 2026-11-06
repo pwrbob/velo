@@ -7,11 +7,14 @@ campaign instead of silently producing no sample.
 from __future__ import annotations
 
 import logging
+import re
 import resource
 import shlex
+import shutil
 import subprocess
 import time
 from collections.abc import Mapping, Sequence
+from uuid import uuid4
 
 from velo import container
 from velo.build import BuildTree
@@ -38,6 +41,48 @@ def _child_cpu() -> float:
     return usage.ru_utime + usage.ru_stime
 
 
+_TIME_TOKEN = re.compile(r"(\d+)m([0-9.]+)s")
+
+
+def _seconds(token: str) -> float | None:
+    match = _TIME_TOKEN.fullmatch(token)
+    if match is None:
+        return None
+    return int(match.group(1)) * 60.0 + float(match.group(2))
+
+
+def _parse_times(text: str) -> float | None:
+    """Parse POSIX ``times`` output into child CPU seconds.
+
+    dash prints one line ``shell children``; bash prints two lines
+    (shell, then children). Return None when the file is unusable.
+    """
+    lines = [line for line in text.splitlines() if line.strip()]
+    if not lines:
+        return None
+    fields = lines[-1].split()
+    if len(fields) != 2:
+        return None
+    if len(lines) > 1:
+        left = _seconds(fields[0])
+        right = _seconds(fields[1])
+        if left is None or right is None:
+            return None
+        return left + right
+    return _seconds(fields[1])
+
+
+def _parse_wall(text: str) -> float | None:
+    """Parse the two nanosecond timestamps written by the wrapper."""
+    parts = text.split()
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        return None
+    start, end = (int(part) for part in parts)
+    if end < start:
+        return None
+    return (end - start) / 1e9
+
+
 def _container_binary(config: Config, tree: BuildTree, relative: str) -> str:
     root = config.run.build_template.format(
         key=tree.key, sha=tree.sha, threads=""
@@ -53,22 +98,53 @@ def _run(
     *,
     gpus: str | None,
     extra_env: Mapping[str, str] | None = None,
-) -> tuple[subprocess.CompletedProcess[str], float, float]:
+) -> tuple[subprocess.CompletedProcess[str], float, float | None]:
     env = workspace.child_env(dict(extra_env or {}))
-    cpu_before = _child_cpu()
     start = time.monotonic()
+    measured_wall: float | None = None
     if config.build.mode == "container":
         if not config.run.image:
             raise RunError("[run].image is required in container mode")
-        proc = container.run(
-            config.run.image,
-            " ".join(shlex.quote(arg) for arg in argv),
-            workspace=workspace,
-            workdir=config.run.container_workdir,
-            env=dict(extra_env or {}),
-            gpus=gpus,
+        run_dir = workspace.tmp_dir / f"run-{uuid4().hex}"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        container_dir = f"/scratch/{run_dir.name}"
+        times_file = f"{container_dir}/times.txt"
+        wall_file = f"{container_dir}/wall.txt"
+        command = " ".join(shlex.quote(arg) for arg in argv)
+        script = (
+            f"mkdir -p {shlex.quote(container_dir)}; "
+            f"start=$(date +%s%N 2>/dev/null); "
+            f"{command}; rc=$?; "
+            f"end=$(date +%s%N 2>/dev/null); "
+            f"times > {shlex.quote(times_file)} 2>&1; "
+            f'printf \'%s %s\\n\' "$start" "$end" >'
+            f" {shlex.quote(wall_file)}; exit $rc"
         )
+        try:
+            proc = container.run(
+                config.run.image,
+                script,
+                workspace=workspace,
+                workdir=config.run.container_workdir,
+                env=dict(extra_env or {}),
+                gpus=gpus,
+            )
+            times_path = run_dir / "times.txt"
+            cpu = (
+                _parse_times(times_path.read_text(encoding="utf-8"))
+                if times_path.is_file()
+                else None
+            )
+            wall_path = run_dir / "wall.txt"
+            measured_wall = (
+                _parse_wall(wall_path.read_text(encoding="utf-8"))
+                if wall_path.is_file()
+                else None
+            )
+        finally:
+            shutil.rmtree(run_dir, ignore_errors=True)
     else:
+        cpu_before = _child_cpu()
         try:
             proc = subprocess.run(
                 list(argv),
@@ -80,8 +156,10 @@ def _run(
             )
         except OSError as exc:
             raise RunError(f"cannot execute {argv[0]!r}: {exc}") from exc
-    wall = time.monotonic() - start
-    cpu = max(0.0, _child_cpu() - cpu_before)
+        cpu = max(0.0, _child_cpu() - cpu_before)
+    wall = (
+        measured_wall if measured_wall is not None else time.monotonic() - start
+    )
     return proc, wall, cpu
 
 
@@ -148,8 +226,11 @@ def run_once(
     ]
     proc, wall, cpu = _run(workspace, config, tree, [binary, *args], gpus=gpus)
     tail = _tail(proc.stdout or "", proc.stderr or "")
-    if proc.returncode != 0:
-        raise RunError(f"row {row.name!r} exited {proc.returncode}:\n{tail}")
+    if proc.returncode not in row.ok_exit:
+        raise RunError(
+            f"row {row.name!r} exited {proc.returncode}"
+            f" (allowed: {row.ok_exit}):\n{tail}"
+        )
     try:
         measured = measure(
             metric,

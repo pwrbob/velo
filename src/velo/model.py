@@ -65,6 +65,7 @@ class BenchRow:
         metric: Metric name (key in the manifest's metrics table).
         mde: Optional MDE target override for this row.
         guard: Mark a row that must not regress.
+        ok_exit: Exit codes that count as success (default: only 0).
     """
 
     name: str
@@ -75,6 +76,7 @@ class BenchRow:
     metric: str = "wall"
     mde: float | None = None
     guard: bool = False
+    ok_exit: tuple[int, ...] = (0,)
 
 
 @dataclass(frozen=True)
@@ -111,7 +113,7 @@ class Sample:
         value: The metric value used for comparisons.
         unit: Unit of value.
         wall: Wall-clock seconds of the whole process.
-        cpu: CPU seconds (children included).
+        cpu: CPU seconds (children included); None when unavailable.
         metric: Metric name.
         exit_code: Process exit status.
         log_tail: Last lines of combined output, for failure reports.
@@ -122,7 +124,7 @@ class Sample:
     value: float
     unit: str
     wall: float
-    cpu: float
+    cpu: float | None
     metric: str
     exit_code: int = 0
     log_tail: str = ""

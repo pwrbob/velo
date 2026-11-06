@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      UV_CACHE_DIR: .velo/cache/uv
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - name: Install
+        run: uv sync
+      - name: Lint
+        run: uv run ruff check .
+      - name: Format
+        run: uv run black --check --line-length 80 src tests conftest.py
+      - name: Type check
+        run: uv run ruff check . && uv run pyright
+      - name: Tests
+        run: uv run pytest
+      - name: Doctor
+        run: uv run velo doctor --manifest examples/cbench/velo.toml
+      - name: Demo campaign
+        run: |
+          uv run velo campaign \
+            --manifest examples/cbench/velo.toml \
+            --suite suite.rc \
+            --ref-a HEAD --ref-b HEAD \
+            --rounds 1 --reps 2 --threads 1

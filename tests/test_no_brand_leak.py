@@ -23,6 +23,7 @@ FORBIDDEN_WORDS = [
     "target" + "target" + "target",
     "target" + "target" + "target",
     "target" + "target",
+    "target" + "target",
 ]
 FORBIDDEN_PATTERNS = [re.compile("target" + "target" + "target", re.IGNORECASE)]
 
