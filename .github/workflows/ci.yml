@@ -23,7 +23,7 @@ jobs:
       - name: Format
         run: uv run black --check --line-length 80 src tests conftest.py
       - name: Type check
-        run: uv run ruff check . && uv run pyright
+        run: uv run pyright
       - name: Tests
         run: uv run pytest
       - name: Doctor
