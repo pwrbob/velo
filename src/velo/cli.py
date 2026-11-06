@@ -17,6 +17,7 @@ from velo import (
     importers,
     logbook,
     pipeline,
+    preflight,
     report,
     runner,
 )
@@ -264,7 +265,7 @@ def _cmd_campaign(args: argparse.Namespace) -> int:
             reps=args.reps,
             threads=args.threads,
             note=args.note,
-            allow_shared=args.allow_shared_host,
+            force=args.force,
             gpus=args.gpus,
             implementation=args.implementation,
         )
@@ -299,7 +300,7 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
             reps=args.reps,
             threads=args.threads,
             note=args.note,
-            allow_shared=args.allow_shared_host,
+            force=args.force,
             gpus=args.gpus,
             implementation=args.implementation,
             input_set_version=args.input_set_version,
@@ -645,7 +646,13 @@ def _add_campaign_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--reps", type=int, default=3)
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--note")
-    parser.add_argument("--allow-shared-host", action="store_true")
+    parser.add_argument(
+        "--force",
+        "--allow-shared-host",
+        dest="force",
+        action="store_true",
+        help="skip the quiet-host check",
+    )
     parser.add_argument("--gpus", default=None)
 
 
@@ -661,6 +668,7 @@ def main(argv: list[str] | None = None) -> int:
         runner.RunError,
         build.BuildError,
         pipeline.PipelineError,
+        preflight.PreflightError,
         ValueError,
         KeyError,
     ) as exc:

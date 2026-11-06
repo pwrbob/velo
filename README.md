@@ -41,6 +41,9 @@ uv run velo report --manifest examples/cbench/velo.toml \
     --run-a 1 --run-b 2
 ```
 
+Campaigns refuse to start on a busy host (forbidden containers or CPU
+above the configured limit); pass `--force` to override deliberately.
+
 The demos build with the local toolchain and need no Docker. They use
 the velo checkout itself as their source repository, so run them after
 the first commit. Container mode is available when a project wants the

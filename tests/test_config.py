@@ -86,3 +86,22 @@ def test_bad_env_table_is_rejected(project: Path) -> None:
     manifest.write_text(text, encoding="utf-8")
     with pytest.raises(ConfigError, match="table of strings"):
         Config.load(project)
+
+
+def test_quiet_is_required_by_default(project: Path) -> None:
+    manifest = project / "velo.toml"
+    text = manifest.read_text(encoding="utf-8")
+    text = text.split("[preflight]")[0]
+    manifest.write_text(text, encoding="utf-8")
+    assert Config.load(project).preflight.require_quiet is True
+
+
+def test_bad_cpu_limit_is_rejected(project: Path) -> None:
+    manifest = project / "velo.toml"
+    text = manifest.read_text(encoding="utf-8").replace(
+        "require_quiet = false",
+        "require_quiet = true\nmax_cpu_percent = 150",
+    )
+    manifest.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match="max_cpu_percent"):
+        Config.load(project)

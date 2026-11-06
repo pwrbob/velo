@@ -108,8 +108,10 @@ class PolicyConfig:
 class PreflightConfig:
     """The ``[preflight]`` table."""
 
-    require_quiet: bool = False
+    require_quiet: bool = True
     forbidden_containers: tuple[str, ...] = ()
+    max_cpu_percent: float = 10.0
+    cpu_sample_seconds: float = 0.5
 
 
 BUILTIN_METRICS: dict[str, MetricConfig] = {
@@ -484,13 +486,32 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
 
     preflight_raw = _table(data, "preflight", "preflight")
     _unknown(
-        "preflight", preflight_raw, {"require_quiet", "forbidden_containers"}
+        "preflight",
+        preflight_raw,
+        {
+            "require_quiet",
+            "forbidden_containers",
+            "max_cpu_percent",
+            "cpu_sample_seconds",
+        },
     )
+    max_cpu = _as_float(
+        preflight_raw.get("max_cpu_percent", 10.0), "max_cpu_percent"
+    )
+    sample_seconds = _as_float(
+        preflight_raw.get("cpu_sample_seconds", 0.5), "cpu_sample_seconds"
+    )
+    if not 0.0 <= max_cpu <= 100.0:
+        raise ConfigError("[preflight].max_cpu_percent must be in [0, 100]")
+    if sample_seconds <= 0.0 or sample_seconds > 30.0:
+        raise ConfigError("[preflight].cpu_sample_seconds must be in (0, 30]")
     preflight = PreflightConfig(
-        require_quiet=bool(preflight_raw.get("require_quiet", False)),
+        require_quiet=bool(preflight_raw.get("require_quiet", True)),
         forbidden_containers=_as_str_list(
             preflight_raw.get("forbidden_containers"), "forbidden_containers"
         ),
+        max_cpu_percent=max_cpu,
+        cpu_sample_seconds=sample_seconds,
     )
 
     return Config(

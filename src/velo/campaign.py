@@ -83,7 +83,7 @@ def run_campaign(
     reps: int,
     threads: int,
     note: str | None = None,
-    allow_shared: bool = False,
+    force: bool = False,
     inputs: Mapping[str, str] | None = None,
     fixtures: Mapping[str, str] | None = None,
     gpus: str | None = None,
@@ -103,7 +103,7 @@ def run_campaign(
         reps: Repetitions per variant per round.
         threads: Thread count for ``@THREADS@``.
         note: Free-form note stored on every run.
-        allow_shared: Skip the quiet-host refusal.
+        force: Skip the quiet-host refusal.
         inputs: Values for ``@INPUT:<id>@``.
         fixtures: Values for ``@FIXTURE:<name>@``.
         gpus: Optional container GPU spec.
@@ -125,7 +125,7 @@ def run_campaign(
     labels = [variant.label for variant in variants]
     if len(set(labels)) != len(labels):
         raise ValueError(f"variant labels must be unique: {labels}")
-    preflight.check(config.preflight, allow_shared)
+    preflight.check(config.preflight, force)
 
     workspace = config.workspace
     workspace.ensure()
@@ -153,7 +153,7 @@ def run_campaign(
     for variant, tree in zip(variants, trees, strict=True):
         snapshot = environment.machine_state_json(
             probes,
-            allow_shared_host=allow_shared,
+            forced=force,
             config_hash=config.config_hash,
             variant=variant.label,
             build_key=tree.key,

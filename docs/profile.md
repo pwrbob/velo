@@ -94,8 +94,13 @@ The default logbook mapping is `accept = IMPROVEMENTS.md`,
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `require_quiet` | bool | `false` | Refuse to start when a matching container runs. |
+| `require_quiet` | bool | `true` | Refuse to start when the host is busy. |
 | `forbidden_containers` | list | `[]` | Python regexes matched against running container names. |
+| `max_cpu_percent` | float | `10.0` | Refuse to start when aggregate CPU use exceeds this. |
+| `cpu_sample_seconds` | float | `0.5` | Window used to measure CPU use. |
+
+`--force` (alias `--allow-shared-host`) skips the quiet-host check; the
+override is recorded in the run's environment snapshot.
 
 ## Example
 

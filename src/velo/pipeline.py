@@ -156,7 +156,7 @@ def run_pipeline_campaign(
     reps: int = 1,
     threads: int = 1,
     note: str | None = None,
-    allow_shared: bool = False,
+    force: bool = False,
     gpus: str | None = None,
     implementation: str = "",
     input_set_version: str | None = None,
@@ -171,7 +171,7 @@ def run_pipeline_campaign(
         raise ValueError("a pipeline campaign needs a baseline and a variant")
     if not inputs:
         raise ValueError("a pipeline campaign needs at least one input")
-    preflight.check(config.preflight, allow_shared)
+    preflight.check(config.preflight, force)
     workspace = config.workspace
     workspace.ensure()
     trees = [
@@ -208,6 +208,7 @@ def run_pipeline_campaign(
                     config_hash=config.config_hash,
                     variant=variant.label,
                     build_key=tree.key,
+                    forced=force,
                 ),
                 input_set_version=input_set_version,
                 note=note,

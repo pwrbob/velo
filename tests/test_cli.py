@@ -68,3 +68,23 @@ def test_parse_env_rejects_bad_pair() -> None:
         pass
     else:
         raise AssertionError("expected SystemExit")
+
+
+def test_campaign_accepts_force() -> None:
+    from velo.cli import build_parser
+
+    args = build_parser().parse_args(
+        [
+            "campaign",
+            "--manifest",
+            "x",
+            "--suite",
+            "s",
+            "--ref-a",
+            "a",
+            "--ref-b",
+            "b",
+            "--force",
+        ]
+    )
+    assert args.force is True

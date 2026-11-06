@@ -37,6 +37,8 @@ them with formal statistics, and records decisions.
   includes all three.
 - A campaign is interleaved; never compare runs taken at different
   times without interleaving.
+- A campaign refuses to start on a busy host. `--force` bypasses the
+  check and is recorded in the environment snapshot.
 - A verdict comes from `velo.analyze`; never from eyeballing numbers.
 - The append-only logbooks are never edited or deleted.
 
