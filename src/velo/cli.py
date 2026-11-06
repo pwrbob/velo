@@ -211,7 +211,7 @@ def _cmd_db(args: argparse.Namespace) -> int:
 
 def _cmd_build(args: argparse.Namespace) -> int:
     config = _config(args)
-    variant = Variant(ref=args.ref, label=args.label)
+    variant = Variant(ref=args.ref, label=args.label, build_flags=args.flags)
     tree = build.ensure_built(
         config.workspace, config, variant, force=args.force
     )
@@ -518,6 +518,7 @@ def build_parser() -> argparse.ArgumentParser:
     build_parser = sub.choices["build"]
     build_parser.add_argument("--ref", required=True)
     build_parser.add_argument("--label", default="variant")
+    build_parser.add_argument("--flags", default="", help="build flags")
     build_parser.add_argument("--force", action="store_true")
 
     camp = sub.choices["campaign"]

@@ -31,3 +31,22 @@ def test_db_path_uses_the_project_workspace(
 
 def test_doctor_is_clean(project: Path) -> None:
     assert main(["doctor", "--manifest", str(project / "velo.toml")]) == 0
+
+
+def test_build_accepts_flags(project: Path) -> None:
+    manifest = str(project / "velo.toml")
+    assert (
+        main(
+            [
+                "build",
+                "--manifest",
+                manifest,
+                "--ref",
+                "HEAD",
+                "--label",
+                "flagged",
+                "--flags=-O9",
+            ]
+        )
+        == 0
+    )
