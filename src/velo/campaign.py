@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,6 +23,7 @@ from velo import (
     runner,
 )
 from velo.config import Config
+from velo.fixtures import FixtureSpec, ensure_fixture
 from velo.interleave import interleave_schedule
 from velo.model import BenchRow, Comparison, Variant
 from velo.store import Store
@@ -86,6 +87,7 @@ def run_campaign(
     force: bool = False,
     inputs: Mapping[str, str] | None = None,
     fixtures: Mapping[str, str] | None = None,
+    fixture_specs: Sequence[FixtureSpec] | None = None,
     gpus: str | None = None,
     implementation: str = "",
     granularity: str = "micro",
@@ -105,7 +107,10 @@ def run_campaign(
         note: Free-form note stored on every run.
         force: Skip the quiet-host refusal.
         inputs: Values for ``@INPUT:<id>@``.
-        fixtures: Values for ``@FIXTURE:<name>@``.
+        fixtures: Pre-resolved values for ``@FIXTURE:<name>@``.
+        fixture_specs: Fixture definitions built once, per variant,
+            before any row runs. Their resolved paths take precedence
+            over ``fixtures``.
         gpus: Optional container GPU spec.
         implementation: Implementation label recorded on runs.
         granularity: ``micro`` or ``pipeline``.
@@ -118,6 +123,7 @@ def run_campaign(
         ValueError: On fewer than two variants or duplicate labels.
         preflight.PreflightError: When the host is not quiet.
         build.BuildError: When a variant cannot be built.
+        fixtures.FixtureError: When a fixture cannot be built.
         runner.RunError: When a row fails.
     """
     if len(variants) < 2:
@@ -132,6 +138,20 @@ def run_campaign(
     trees = [
         build.ensure_built(workspace, config, variant) for variant in variants
     ]
+    per_tree_fixtures: dict[str, dict[str, str]] = {}
+    if fixture_specs:
+        for tree in trees:
+            paths = dict(fixtures or {})
+            for spec in fixture_specs:
+                directory = ensure_fixture(
+                    workspace, config, tree, spec, threads=threads
+                )
+                paths[spec.name] = (
+                    f"/scratch/fixtures/{directory.name}"
+                    if config.build.mode == "container"
+                    else str(directory)
+                )
+            per_tree_fixtures[tree.key] = paths
 
     digest = (
         container.image_digest(config.run.image or "")
@@ -174,7 +194,9 @@ def run_campaign(
             input_set_version=input_set_version,
             status="running",
             note=note,
-            commit_authored_at=build.commit_time(config.source_repo, tree.sha),
+            commit_authored_at=build.commit_time(
+                tree.repo or config.repo_for(variant), tree.sha
+            ),
         )
         run_ids.append(run_id)
     by_label = {
@@ -195,7 +217,7 @@ def run_campaign(
                     row,
                     threads=threads,
                     inputs=inputs,
-                    fixtures=fixtures,
+                    fixtures=per_tree_fixtures.get(tree.key, fixtures),
                     gpus=gpus,
                 )
                 store.insert_sample(

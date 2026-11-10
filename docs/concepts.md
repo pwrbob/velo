@@ -20,7 +20,7 @@ experiment cheap to run and hard to fool:
 | Term | Meaning |
 | --- | --- |
 | **Project** | A checkout containing `velo.toml`. |
-| **Variant** | `(source_commit, label, build_flags, env)`. |
+| **Variant** | `(source_commit, label, build_flags, env, source_repo)`. |
 | **Build key** | Stable id of a variant's build tree. |
 | **Stage** | The thing a sample measures (usually one suite row). |
 | **Input** | A named, versioned payload for pipeline runs. |
@@ -37,6 +37,19 @@ A campaign has two arms that must see the same machine state. That is
 why `velo` interleaves them instead of running all of A and then all of
 B: the wheels turn together, round after round. Each round is a pedal
 stroke; the answer is the average of the strokes.
+
+## Builds and build keys
+
+A variant is built from a git ref of a checkout, into
+`.velo/build/<key>/`. The key hashes the commit, the build flags, the
+variant environment, the checkout, and the manifest fields that shape a
+build (build mode, image, commands, flags, run image and templates).
+Editing an unrelated part of the manifest — a policy threshold, a
+preflight limit — does not invalidate existing trees.
+
+A variant may name its own checkout (`--repo-a`, `--repo-b`,
+`--repo-c`), so one campaign can compare two refs that live in different
+repositories, for example a C implementation and its rewrite.
 
 ## Lifecycle
 

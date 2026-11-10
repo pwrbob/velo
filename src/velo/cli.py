@@ -28,6 +28,7 @@ from velo import (
     suite as suite_mod,
 )
 from velo.config import Config, ConfigError
+from velo.fixtures import FixtureSpec, parse_fixtures_rc
 from velo.model import Comparison, Variant, Verdict
 from velo.stats import (
     DEFAULT_ALPHA,
@@ -85,19 +86,28 @@ def _variants(args: argparse.Namespace) -> list[Variant]:
             label="baseline",
             build_flags=args.flags_a,
             env=_parse_env(getattr(args, "env_a", None)),
+            source_repo=getattr(args, "repo_a", None),
         ),
         Variant(
             ref=args.ref_b,
             label="variant",
             build_flags=args.flags_b,
             env=_parse_env(getattr(args, "env_b", None)),
+            source_repo=getattr(args, "repo_b", None),
         ),
     ]
     extra_flags = getattr(args, "flags_c", None) or []
+    extra_repos = getattr(args, "repo_c", None) or []
     for index, ref in enumerate(getattr(args, "ref_c", None) or [], start=3):
         flags = extra_flags[index - 3] if index - 3 < len(extra_flags) else ""
+        repo = extra_repos[index - 3] if index - 3 < len(extra_repos) else None
         items.append(
-            Variant(ref=ref, label=f"variant-{index}", build_flags=flags)
+            Variant(
+                ref=ref,
+                label=f"variant-{index}",
+                build_flags=flags,
+                source_repo=repo,
+            )
         )
     return items
 
@@ -232,7 +242,12 @@ def _cmd_db(args: argparse.Namespace) -> int:
 
 def _cmd_build(args: argparse.Namespace) -> int:
     config = _config(args)
-    variant = Variant(ref=args.ref, label=args.label, build_flags=args.flags)
+    variant = Variant(
+        ref=args.ref,
+        label=args.label,
+        build_flags=args.flags,
+        source_repo=args.repo,
+    )
     tree = build.ensure_built(
         config.workspace, config, variant, force=args.force
     )
@@ -251,6 +266,18 @@ def _load_rows(config: Config, suite_path: str) -> list:
     )
 
 
+def _load_fixture_specs(config: Config, path: str | None) -> list[FixtureSpec]:
+    """Load a fixtures file, resolving relative paths against the root."""
+    if not path:
+        return []
+    target = Path(path)
+    if not target.is_absolute():
+        target = config.workspace.root / target
+    if not target.is_file():
+        raise SystemExit(f"fixtures file not found: {target}")
+    return parse_fixtures_rc(target.read_text(encoding="utf-8"))
+
+
 def _cmd_campaign(args: argparse.Namespace) -> int:
     config = _config(args)
     rows = _load_rows(config, args.suite)
@@ -266,6 +293,10 @@ def _cmd_campaign(args: argparse.Namespace) -> int:
             threads=args.threads,
             note=args.note,
             force=args.force,
+            inputs=_parse_inputs(getattr(args, "input", None)),
+            fixture_specs=_load_fixture_specs(
+                config, getattr(args, "fixtures", None)
+            ),
             gpus=args.gpus,
             implementation=args.implementation,
         )
@@ -540,12 +571,22 @@ def build_parser() -> argparse.ArgumentParser:
     build_parser.add_argument("--ref", required=True)
     build_parser.add_argument("--label", default="variant")
     build_parser.add_argument("--flags", default="", help="build flags")
+    build_parser.add_argument(
+        "--repo",
+        default=None,
+        help="git checkout to resolve the ref in (default: the manifest)",
+    )
     build_parser.add_argument("--force", action="store_true")
 
     camp = sub.choices["campaign"]
     camp.add_argument("--suite", required=True)
     _add_variants(camp)
     _add_campaign_options(camp)
+    camp.add_argument(
+        "--input",
+        action="append",
+        help="id=path, values for @INPUT:<id>@ in micro rows",
+    )
 
     pipe = sub.choices["pipeline"]
     _add_variants(pipe)
@@ -638,6 +679,22 @@ def _add_variants(parser: argparse.ArgumentParser) -> None:
         default=[],
         help="build flags for each --ref-c (repeatable)",
     )
+    parser.add_argument(
+        "--repo-a",
+        default=None,
+        help="git checkout for A (default: [project].source_repo)",
+    )
+    parser.add_argument(
+        "--repo-b",
+        default=None,
+        help="git checkout for B (default: [project].source_repo)",
+    )
+    parser.add_argument(
+        "--repo-c",
+        action="append",
+        default=[],
+        help="git checkout for each --ref-c (repeatable)",
+    )
     parser.add_argument("--implementation", default="")
 
 
@@ -654,6 +711,11 @@ def _add_campaign_options(parser: argparse.ArgumentParser) -> None:
         help="skip the quiet-host check",
     )
     parser.add_argument("--gpus", default=None)
+    parser.add_argument(
+        "--fixtures",
+        default=None,
+        help="fixtures file (fixtures.rc grammar) built once per campaign",
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
