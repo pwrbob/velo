@@ -1,8 +1,10 @@
 """Building a variant from a git ref into a cached build tree.
 
-A variant is ``(source_commit, build_flags, env)``. Its build key hashes
-all three plus the manifest hash, so two experiments that differ only in
-a flag or an environment variable get distinct trees.
+A variant is ``(source_commit, build_flags, env, source_repo)``. Its
+build key hashes all of them plus the manifest fields that shape a build
+tree, so two experiments that differ only in a flag or an environment
+variable get distinct trees, while editing an unrelated manifest section
+(for example a policy threshold) keeps existing trees valid.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ class BuildTree:
         src: Exported source tree on the host.
         tree: Build tree on the host.
         variant: The variant this tree belongs to.
+        repo: Source checkout the ref was resolved in.
     """
 
     key: str
@@ -49,6 +52,7 @@ class BuildTree:
     src: Path
     tree: Path
     variant: Variant
+    repo: Path | None = None
 
     def binary(self, relative: str) -> Path:
         """Host path of a binary relative to the build tree."""
@@ -92,6 +96,7 @@ def build_key(
     flags: str = "",
     env: dict[str, str] | None = None,
     config_hash: str = "",
+    repo: str = "",
 ) -> str:
     """Stable key for a variant's build tree."""
     payload = json.dumps(
@@ -100,6 +105,7 @@ def build_key(
             "flags": flags,
             "env": dict(sorted((env or {}).items())),
             "config": config_hash,
+            "repo": repo,
         },
         sort_keys=True,
     )
@@ -191,7 +197,7 @@ def ensure_built(
     """
     if not config.build.build_cmd and not config.build.configure_cmd:
         raise BuildError("[build] defines no configure_cmd or build_cmd")
-    repo = config.source_repo
+    repo = config.repo_for(variant)
     if not (repo / ".git").exists():
         raise BuildError(f"source_repo is not a git checkout: {repo}")
     sha = resolve_ref(repo, variant.ref)
@@ -201,13 +207,16 @@ def ensure_built(
         sha,
         flags=flags,
         env=variant.env,
-        config_hash=config.config_hash,
+        config_hash=config.build_config_hash,
+        repo=str(repo),
     )
     src = workspace.build_dir / f"{key}.src"
     tree = workspace.build_dir / key
     marker = tree / ".built"
     if marker.is_file() and not force:
-        return BuildTree(key=key, sha=sha, src=src, tree=tree, variant=variant)
+        return BuildTree(
+            key=key, sha=sha, src=src, tree=tree, variant=variant, repo=repo
+        )
 
     workspace.ensure()
     export_source(repo, sha, src, workspace.tmp_dir)
@@ -277,6 +286,8 @@ def ensure_built(
             workspace=workspace,
             workdir=container_build,
             env=build_env,
+            docker_args=config.run.docker_args,
+            extra_volumes=config.run.extra_volumes,
         )
         if proc.returncode != 0:
             raise BuildError(f"build {key} failed:\n{_tail(proc)}")
@@ -289,8 +300,10 @@ def ensure_built(
             {
                 "key": key,
                 "sha": sha,
+                "repo": str(repo),
                 "variant": variant.label,
                 "flags": flags,
+                "config": config.build_config_hash,
                 "built_at": datetime.now(UTC).isoformat(),
             },
             indent=2,
@@ -298,4 +311,6 @@ def ensure_built(
         + "\n",
         encoding="utf-8",
     )
-    return BuildTree(key=key, sha=sha, src=src, tree=tree, variant=variant)
+    return BuildTree(
+        key=key, sha=sha, src=src, tree=tree, variant=variant, repo=repo
+    )

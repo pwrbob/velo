@@ -88,12 +88,17 @@ class Variant:
         label: Human-readable variant name.
         build_flags: Extra build flags; part of the build key.
         env: Extra environment variables; part of the build key.
+        source_repo: Optional git checkout to resolve ``ref`` in, relative
+            to the project root. When None, ``[project].source_repo`` is
+            used. Part of the build key, so one campaign may compare
+            variants built from different checkouts.
     """
 
     ref: str
     label: str
     build_flags: str = ""
     env: dict[str, str] = field(default_factory=dict)
+    source_repo: str | None = None
 
 
 @dataclass(frozen=True)
