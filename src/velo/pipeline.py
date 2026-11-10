@@ -3,15 +3,32 @@
 A pipeline run executes the project's own command once per input. The
 wall time becomes the ``total`` stage; an optional extractor turns the
 run's work products into per-phase seconds.
+
+Extractors receive keyword arguments and are called with only the ones
+they declare, so an extractor can stay minimal (``workdir``) or take the
+full context (``input_id``, ``run_dir``, ``tree``, ``config``,
+``workspace``, ``stdout``, ``stderr``). Each run gets a private scratch
+directory, so interleaved variants and inputs never share ``/tmp``
+inside the container.
+
+An extractor may return plain numbers (seconds) or, per phase, a mapping
+with any of ``seconds``, ``cpu_seconds``, ``wall_seconds``,
+``throughput``, ``metric`` and ``unit``. Returning a mapping lets a
+phase report a side channel such as relations found per second without
+inventing a stage for it.
 """
 
 from __future__ import annotations
 
+import inspect
 import logging
 import shlex
 import subprocess
 from collections.abc import Callable, Mapping
 from importlib import import_module
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
 from velo import analyze, build, container, environment, plugins, preflight
 from velo.campaign import CampaignResult, serialized_campaign
@@ -24,11 +41,104 @@ from velo.workspace import Workspace
 
 logger = logging.getLogger(__name__)
 
-Extractor = Callable[..., Mapping[str, float]]
+Extractor = Callable[..., Mapping[str, Any]]
 
 
 class PipelineError(RuntimeError):
     """Raised when a pipeline run fails."""
+
+
+class PhaseValue:
+    """One extracted phase measurement.
+
+    Attributes:
+        value: The number used for statistics.
+        cpu_seconds: CPU seconds of the phase, when known.
+        wall_seconds: Wall seconds of the phase, when known.
+        throughput: Optional throughput side channel.
+        metric: Metric name recorded with the sample.
+        unit: Unit of ``value``.
+    """
+
+    __slots__ = (
+        "cpu_seconds",
+        "metric",
+        "throughput",
+        "unit",
+        "value",
+        "wall_seconds",
+    )
+
+    def __init__(
+        self,
+        value: float,
+        *,
+        cpu_seconds: float | None = None,
+        wall_seconds: float | None = None,
+        throughput: float | None = None,
+        metric: str = "phase",
+        unit: str = "s",
+    ) -> None:
+        self.value = value
+        self.cpu_seconds = cpu_seconds
+        self.wall_seconds = wall_seconds
+        self.throughput = throughput
+        self.metric = metric
+        self.unit = unit
+
+
+def _normalise_phases(raw: Mapping[str, Any]) -> dict[str, PhaseValue]:
+    """Accept numbers or per-phase mappings from an extractor."""
+    phases: dict[str, PhaseValue] = {}
+    for name, item in raw.items():
+        key = str(name)
+        if isinstance(item, Mapping):
+            cpu = item.get("cpu_seconds", item.get("seconds"))
+            wall = item.get("wall_seconds")
+            value = item.get("value", cpu if cpu is not None else wall)
+            if value is None:
+                raise PipelineError(
+                    f"phase {key!r}: extractor returned no value"
+                )
+            phases[key] = PhaseValue(
+                float(value),
+                cpu_seconds=None if cpu is None else float(cpu),
+                wall_seconds=None if wall is None else float(wall),
+                throughput=(
+                    None
+                    if item.get("throughput") is None
+                    else float(item["throughput"])
+                ),
+                metric=str(item.get("metric", "phase")),
+                unit=str(item.get("unit", "s")),
+            )
+        else:
+            phases[key] = PhaseValue(float(item), cpu_seconds=float(item))
+    return phases
+
+
+def _call_extractor(
+    extractor: Extractor, **available: Any
+) -> Mapping[str, Any]:
+    """Call an extractor with the context keywords it declares."""
+    try:
+        signature = inspect.signature(extractor)
+    except (TypeError, ValueError):
+        return extractor(**available)
+    takes_kwargs = any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in signature.parameters.values()
+    )
+    if takes_kwargs:
+        return extractor(**available)
+    wanted = {name for name in signature.parameters if name in available}
+    unknown = sorted(set(signature.parameters) - set(available))
+    if unknown:
+        raise PipelineError(
+            f"phase extractor requires unsupported argument(s):"
+            f" {', '.join(unknown)}"
+        )
+    return extractor(**{name: available[name] for name in wanted})
 
 
 def _load_extractor(spec: str | None, config: Config) -> Extractor | None:
@@ -65,11 +175,21 @@ def run_pipeline_once(
     inputs: Mapping[str, str],
     threads: int,
     gpus: str | None = None,
-) -> tuple[float, int, dict[str, float], str]:
+    input_id: str | None = None,
+) -> tuple[float, int, dict[str, PhaseValue], str]:
     """Run the pipeline command once.
 
+    Args:
+        workspace: Project workspace.
+        config: Project manifest.
+        tree: Built variant.
+        inputs: Values for ``@INPUT:<id>@``.
+        threads: Value for ``@THREADS@``.
+        gpus: Optional container GPU spec.
+        input_id: Input identifier, passed to the extractor.
+
     Returns:
-        (wall seconds, exit code, phase seconds, log tail).
+        (wall seconds, exit code, phases, log tail).
 
     Raises:
         PipelineError: When no command is configured or it cannot start.
@@ -103,6 +223,9 @@ def run_pipeline_once(
     ]
     import time
 
+    scratch = f"pipeline-{uuid4().hex}"
+    run_dir = workspace.tmp_dir / scratch
+    run_dir.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     if config.build.mode == "container":
         if not config.run.image:
@@ -114,13 +237,20 @@ def run_pipeline_once(
             workdir=_workdir(config, tree),
             env={**config.run.env, **tree.variant.env},
             gpus=gpus,
+            docker_args=config.run.docker_args,
+            extra_volumes=config.run.extra_volumes,
+            scratch=scratch,
         )
     else:
+        child_env = workspace.child_env({**config.run.env, **tree.variant.env})
+        child_env["TMPDIR"] = str(run_dir)
+        child_env["TEMP"] = str(run_dir)
+        child_env["TMP"] = str(run_dir)
         try:
             proc = subprocess.run(
                 args,
                 cwd=workspace.root,
-                env=workspace.child_env({**config.run.env, **tree.variant.env}),
+                env=child_env,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -132,16 +262,30 @@ def run_pipeline_once(
         ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()[-20:]
     )
     extractor = _load_extractor(config.phases.extractor, config)
-    phases: dict[str, float] = {}
+    phases: dict[str, PhaseValue] = {}
     if extractor is not None and proc.returncode == 0:
-        from pathlib import Path
-
-        raw = extractor(
+        raw = _call_extractor(
+            extractor,
             workdir=Path(tree.tree),
             stdout=proc.stdout or "",
             stderr=proc.stderr or "",
+            input_id=input_id,
+            run_dir=run_dir,
+            tree=tree,
+            config=config,
+            workspace=workspace,
+            container_workdir=(
+                _workdir(config, tree)
+                if config.build.mode == "container"
+                else None
+            ),
+            scratch=(
+                f"/scratch/tmp/{scratch}"
+                if config.build.mode == "container"
+                else str(run_dir)
+            ),
         )
-        phases = {str(k): float(v) for k, v in raw.items()}
+        phases = _normalise_phases(raw)
     return wall, proc.returncode, phases, tail
 
 
@@ -213,7 +357,7 @@ def run_pipeline_campaign(
                 input_set_version=input_set_version,
                 note=note,
                 commit_authored_at=build.commit_time(
-                    config.source_repo, tree.sha
+                    tree.repo or config.repo_for(variant), tree.sha
                 ),
             )
         )
@@ -237,6 +381,7 @@ def run_pipeline_campaign(
                     inputs={input_id: path},
                     threads=threads,
                     gpus=gpus,
+                    input_id=input_id,
                 )
                 if code != 0:
                     raise PipelineError(
@@ -253,16 +398,18 @@ def run_pipeline_campaign(
                     metric="wall",
                     unit="s",
                 )
-                for phase, seconds in phases.items():
+                for phase, measured in phases.items():
                     store.insert_sample(
                         run_id=run_ids[index],
                         stage=phase,
                         binary="pipeline",
-                        value=seconds,
-                        cpu_seconds=seconds,
+                        value=measured.value,
+                        wall_seconds=measured.wall_seconds,
+                        cpu_seconds=measured.cpu_seconds,
+                        throughput=measured.throughput,
                         input_id=input_id,
-                        metric="phase",
-                        unit="s",
+                        metric=measured.metric,
+                        unit=measured.unit,
                     )
     except Exception:
         for run_id in run_ids:
