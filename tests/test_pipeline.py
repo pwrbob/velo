@@ -66,4 +66,7 @@ def test_pipeline_once_with_extractor(project: Path) -> None:
         config.workspace, config, tree, inputs={}, threads=1
     )
     assert code == 0
-    assert phases == {"parse": 0.5, "write": 0.25}
+    assert {name: phase.value for name, phase in phases.items()} == {
+        "parse": 0.5,
+        "write": 0.25,
+    }

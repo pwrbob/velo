@@ -1,0 +1,496 @@
+"""Tests for the per-variant repo, container flags, fixture wiring,
+multi-stage policy, summary view, decision uniqueness and logbook
+decision lines."""
+
+from __future__ import annotations
+
+import sqlite3
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from conftest import make_project
+from velo import container, fixtures, logbook, pipeline
+from velo.analyze import compare_runs
+from velo.build import build_key
+from velo.campaign import run_campaign
+from velo.config import Config, ConfigError
+from velo.logbook import append_entry
+from velo.model import BenchRow, Variant
+from velo.policy import stage_of_record
+from velo.store import Store, comparison_from_row
+from velo.suite import load_suite
+
+
+def _commit(repo: Path, message: str) -> None:
+    subprocess.run(
+        ["git", "-C", str(repo), "add", "."], check=True, capture_output=True
+    )
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.email=dev@example.com",
+            "-c",
+            "user.name=dev",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_build_key_ignores_unrelated_manifest_edits(project: Path) -> None:
+    """Editing policy must not invalidate existing build trees."""
+    before = Config.load(project).build_config_hash
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "require_large_regime = true", "require_large_regime = false"
+        ),
+        encoding="utf-8",
+    )
+    after = Config.load(project).build_config_hash
+    assert before == after
+
+
+def test_build_key_changes_with_build_command(project: Path) -> None:
+    before = Config.load(project).build_config_hash
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            '"-O2", "-o"', '"-O3", "-o"'
+        ),
+        encoding="utf-8",
+    )
+    assert Config.load(project).build_config_hash != before
+
+
+def test_build_key_differs_per_repo() -> None:
+    one = build_key("abc", repo="/a")
+    two = build_key("abc", repo="/b")
+    assert one != two
+
+
+def test_variant_with_its_own_repo_builds_from_it(project: Path) -> None:
+    """A variant may resolve its ref in a different checkout."""
+    other = make_project(project.parent / "other")
+    config = Config.load(project)
+    assert config.repo_for(Variant(ref="HEAD", label="baseline")) == (
+        project.resolve()
+    )
+    assert (
+        config.repo_for(
+            Variant(ref="HEAD", label="variant", source_repo="../other")
+        )
+        == other.resolve()
+    )
+
+
+def test_stage_of_record_accepts_several_stages(project: Path) -> None:
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            'stage_of_record = { compute = "large" }',
+            'stage_of_record = { compute = ["large", "large_cpu"] }',
+        ),
+        encoding="utf-8",
+    )
+    policy = Config.load(project).policy
+    assert stage_of_record(policy, "compute", "large") == "large"
+    assert stage_of_record(policy, "compute", "large_cpu") == "large_cpu"
+    with pytest.raises(ValueError, match="requires stage of record"):
+        stage_of_record(policy, "compute", "small")
+
+
+def test_stage_of_record_rejects_empty_list(project: Path) -> None:
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            'stage_of_record = { compute = "large" }',
+            "stage_of_record = { compute = [] }",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="non-empty list"):
+        Config.load(project)
+
+
+def test_extra_volumes_validation(project: Path) -> None:
+    manifest = project / "velo.toml"
+    text = manifest.read_text(encoding="utf-8").replace(
+        "[run]\n", '[run]\nextra_volumes = ["oops"]\n'
+    )
+    manifest.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match="HOST:CONTAINER"):
+        Config.load(project)
+
+
+def test_extra_volumes_resolve_relative_to_root(project: Path) -> None:
+    manifest = project / "velo.toml"
+    text = manifest.read_text(encoding="utf-8").replace(
+        "[run]\n",
+        '[run]\nextra_volumes = ["data:/data"]\n'
+        'docker_args = ["--shm-size=1g"]\n',
+    )
+    manifest.write_text(text, encoding="utf-8")
+    config = Config.load(project)
+    assert config.run.extra_volumes == ("data:/data",)
+    assert config.run.docker_args == ("--shm-size=1g",)
+
+
+def test_container_run_passes_docker_args_and_volumes(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = Config.load(project)
+    config.workspace.ensure()
+    captured: list[list[str]] = []
+
+    class Done:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(argv: list[str], **kwargs: object) -> Done:
+        captured.append(argv)
+        return Done()
+
+    monkeypatch.setattr(container.subprocess, "run", fake_run)
+    container.run(
+        "img:1",
+        "true",
+        workspace=config.workspace,
+        workdir="/scratch/work",
+        docker_args=("--runtime=nvidia",),
+        extra_volumes=("data:/data",),
+        scratch="run-abc",
+    )
+    argv = captured[0]
+    assert "--runtime=nvidia" in argv
+    assert argv[argv.index("--runtime=nvidia") + 1] == "img:1"
+    assert f"{project.resolve() / 'data'}:/data" in argv
+    assert "TMPDIR=/scratch/tmp/run-abc" in argv
+    assert (config.workspace.tmp_dir / "run-abc").is_dir()
+
+
+def test_fixtures_built_once_and_injected(project: Path) -> None:
+    """A campaign builds its fixtures and expands @FIXTURE:name@."""
+    spec = fixtures.FixtureSpec(
+        name="fb",
+        command=(
+            "sh",
+            "-c",
+            "printf 'x' > @OUT@/fb.txt",
+        ),
+    )
+    rows = [
+        BenchRow(
+            name="stage",
+            binary="bench",
+            args=("--workload", "1000"),
+        )
+    ]
+    config = Config.load(project)
+    store = Store(config.workspace.db_path)
+    try:
+        result = run_campaign(
+            store,
+            config,
+            variants=[
+                Variant(ref="HEAD", label="baseline"),
+                Variant(ref="HEAD", label="variant"),
+            ],
+            rows=rows,
+            rounds=1,
+            reps=1,
+            threads=1,
+            fixture_specs=[spec],
+        )
+    finally:
+        store.close()
+    assert result.runs
+    built = list(config.workspace.fixtures_dir.iterdir())
+    assert built, "fixture directory not created"
+    assert (built[0] / "fb.txt").is_file()
+
+
+def test_summary_view_works_on_sqlite(project: Path) -> None:
+    """stddev_samp is not built in; the store registers it."""
+    config = Config.load(project)
+    store = Store(config.workspace.db_path)
+    try:
+        hardware = store.hardware_id("host", "cpu", 8)
+        run = store.insert_run(
+            project="demo",
+            source_commit="sha",
+            variant="baseline",
+            hardware_id=hardware,
+        )
+        for value in (1.0, 2.0, 3.0):
+            store.insert_sample(
+                run_id=run, stage="s", binary="bench", value=value
+            )
+        row = store.conn.execute(
+            "SELECT stddev_value FROM v_benchmark_summary"
+        ).fetchone()
+    finally:
+        store.close()
+    assert row is not None
+    assert row["stddev_value"] == pytest.approx(1.0)
+
+
+def test_second_decision_is_refused(project: Path) -> None:
+    config = Config.load(project)
+    store = Store(config.workspace.db_path)
+    try:
+        hardware = store.hardware_id("host", "cpu", 8)
+        run_a = store.insert_run(
+            project="demo",
+            source_commit="a",
+            variant="baseline",
+            hardware_id=hardware,
+        )
+        run_b = store.insert_run(
+            project="demo",
+            source_commit="b",
+            variant="variant",
+            hardware_id=hardware,
+        )
+        for value in (2.0, 2.1, 2.05):
+            store.insert_sample(
+                run_id=run_a, stage="s", binary="bench", value=value
+            )
+        for value in (1.0, 1.1, 1.05):
+            store.insert_sample(
+                run_id=run_b, stage="s", binary="bench", value=value
+            )
+        compare_runs(store, run_a, run_b)
+        row = store.fetch_comparison(run_a, run_b, "s")
+        assert row is not None
+        store.insert_decision(
+            comparison_id=int(row["id"]),
+            decision="accept",
+            reachability_note="",
+            logbook_file="IMPROVEMENTS.md",
+        )
+        with pytest.raises(ValueError, match="already decided"):
+            store.insert_decision(
+                comparison_id=int(row["id"]),
+                decision="accept",
+                reachability_note="",
+                logbook_file="IMPROVEMENTS.md",
+            )
+        assert store.fetch_decision(int(row["id"])) is not None
+    finally:
+        store.close()
+
+
+def test_logbook_entry_states_the_decision(tmp_path: Path) -> None:
+    path = tmp_path / "NEGATIVE.md"
+    comparison = comparison_from_row(
+        {
+            "n_a": 3,
+            "n_b": 3,
+            "mean_a": 1.0,
+            "mean_b": 1.0,
+            "stddev_a": 0.1,
+            "stddev_b": 0.1,
+            "speedup": 1.0,
+            "p_value": 0.9,
+            "cohens_d": 0.0,
+            "alpha": 0.05,
+            "verdict": "no_diff",
+            "mde_rel": 0.01,
+            "powered": 1,
+        }
+    )
+    append_entry(
+        path,
+        "no help",
+        "aaa",
+        "bbb",
+        "stage",
+        comparison,
+        "policy: powered no_diff",
+        decision="reject",
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "decision: reject" in text
+    assert "verdict: no_diff" in text
+
+
+def test_suite_still_parses(project: Path) -> None:
+    config = Config.load(project)
+    rows = load_suite(
+        project / "suite.rc",
+        metrics=config.metrics,
+        regimes=config.policy.regimes,
+    )
+    assert [row.name for row in rows] == ["small", "large"]
+
+
+def test_sqlite_connection_reports_no_missing_function(project: Path) -> None:
+    """The un-instrumented connection fails, which is why the store
+    registers the aggregate itself."""
+    plain = sqlite3.connect(":memory:")
+    with pytest.raises(sqlite3.OperationalError):
+        plain.execute("SELECT stddev_samp(1)").fetchone()
+
+
+def test_extractor_receives_only_declared_context(tmp_path: Path) -> None:
+    seen: dict[str, object] = {}
+
+    def narrow(*, workdir: Path, input_id: str | None = None) -> dict:
+        seen["workdir"] = workdir
+        seen["input_id"] = input_id
+        return {"phase": 1.5}
+
+    raw = pipeline._call_extractor(
+        narrow,
+        workdir=tmp_path,
+        stdout="",
+        stderr="",
+        input_id="c120",
+        run_dir=tmp_path,
+    )
+    assert raw == {"phase": 1.5}
+    assert seen == {"workdir": tmp_path, "input_id": "c120"}
+
+
+def test_extractor_with_unknown_argument_is_an_error(tmp_path: Path) -> None:
+    def wrong(*, nothing: str) -> dict:
+        return {}
+
+    with pytest.raises(pipeline.PipelineError, match="unsupported argument"):
+        pipeline._call_extractor(wrong, workdir=tmp_path)
+
+
+def test_phase_mapping_carries_throughput() -> None:
+    phases = pipeline._normalise_phases(
+        {"sieving": {"seconds": 2.0, "throughput": 12.5, "metric": "cpu"}}
+    )
+    phase = phases["sieving"]
+    assert phase.value == 2.0
+    assert phase.cpu_seconds == 2.0
+    assert phase.throughput == 12.5
+    assert phase.metric == "cpu"
+
+
+def test_recording_twice_leaves_the_logbook_untouched(project: Path) -> None:
+    """The decision guard must run before the logbook is appended."""
+    config = Config.load(project)
+    store = Store(config.workspace.db_path)
+    try:
+        hardware = store.hardware_id("host", "cpu", 8)
+        run_a = store.insert_run(
+            project="demo",
+            source_commit="a",
+            variant="baseline",
+            hardware_id=hardware,
+            params_overrides={"rows": {"s": {"regime": "large"}}},
+        )
+        run_b = store.insert_run(
+            project="demo",
+            source_commit="b",
+            variant="variant",
+            hardware_id=hardware,
+        )
+        for value in (2.0, 2.1, 2.05):
+            store.insert_sample(
+                run_id=run_a, stage="s", binary="bench", value=value
+            )
+        for value in (1.0, 1.1, 1.05):
+            store.insert_sample(
+                run_id=run_b, stage="s", binary="bench", value=value
+            )
+        compare_runs(store, run_a, run_b)
+        first = logbook.record_verdict(
+            store,
+            config,
+            run_a=run_a,
+            run_b=run_b,
+            stage="s",
+            title="first",
+            note="accepted",
+            reachability="test",
+        )
+        before = first.read_text(encoding="utf-8")
+        with pytest.raises(ValueError, match="already decided"):
+            logbook.record_verdict(
+                store,
+                config,
+                run_a=run_a,
+                run_b=run_b,
+                stage="s",
+                title="second",
+                note="must not appear",
+                reachability="test",
+            )
+        assert first.read_text(encoding="utf-8") == before
+        assert "must not appear" not in before
+    finally:
+        store.close()
+
+
+def test_failed_samples_are_not_measurements(project: Path) -> None:
+    """A sample whose process exited non-zero must not be analysed."""
+    config = Config.load(project)
+    store = Store(config.workspace.db_path)
+    try:
+        hardware = store.hardware_id("host", "cpu", 8)
+        run = store.insert_run(
+            project="demo",
+            source_commit="a",
+            variant="baseline",
+            hardware_id=hardware,
+        )
+        store.insert_sample(
+            run_id=run, stage="s", binary="bench", value=1.0, exit_status=0
+        )
+        store.insert_sample(
+            run_id=run, stage="s", binary="bench", value=99.0, exit_status=1
+        )
+        assert store.fetch_samples(run, "s") == [1.0]
+        assert store.fetch_samples_grouped(run, "s") == {None: [1.0]}
+    finally:
+        store.close()
+
+
+def test_dry_run_comparison_does_not_write(project: Path) -> None:
+    config = Config.load(project)
+    store = Store(config.workspace.db_path)
+    try:
+        hardware = store.hardware_id("host", "cpu", 8)
+        run_a = store.insert_run(
+            project="demo",
+            source_commit="a",
+            variant="baseline",
+            hardware_id=hardware,
+        )
+        run_b = store.insert_run(
+            project="demo",
+            source_commit="b",
+            variant="variant",
+            hardware_id=hardware,
+        )
+        for value in (2.0, 2.1, 2.05):
+            store.insert_sample(
+                run_id=run_a, stage="s", binary="bench", value=value
+            )
+        for value in (1.0, 1.1, 1.05):
+            store.insert_sample(
+                run_id=run_b, stage="s", binary="bench", value=value
+            )
+        dry = compare_runs(store, run_a, run_b, persist=False)
+        assert dry["s"].verdict is not None
+        assert store.fetch_comparison(run_a, run_b, "s") is None
+        compare_runs(store, run_a, run_b)
+        assert store.fetch_comparison(run_a, run_b, "s") is not None
+    finally:
+        store.close()
