@@ -7,12 +7,14 @@ of silently changing what gets measured.
 from __future__ import annotations
 
 import hashlib
+import json
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from velo.model import Variant
 from velo.workspace import MANIFEST_NAME, Workspace, find_project_root
 
 VALID_MODES = ("local", "container")
@@ -68,6 +70,8 @@ class RunConfig:
     build_template: str = "/scratch/build/{key}"
     tokens: Mapping[str, str] = field(default_factory=dict)
     env: Mapping[str, str] = field(default_factory=dict)
+    docker_args: tuple[str, ...] = ()
+    extra_volumes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -88,10 +92,16 @@ class PipelineConfig:
 
 @dataclass(frozen=True)
 class PolicyConfig:
-    """The ``[policy]`` table."""
+    """The ``[policy]`` table.
+
+    ``stage_of_record`` maps a phase to the stage (or stages) a candidate
+    in that phase may be recorded on. A phase with several acceptable
+    stages, such as a sieving phase measured on either a whole-host row
+    or a CPU-only row, lists them all.
+    """
 
     regimes: tuple[str, ...] = ("small", "large")
-    stage_of_record: Mapping[str, str] = field(default_factory=dict)
+    stage_of_record: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     require_large_regime: bool = True
     mde_micro: float = 0.01
     mde_pipeline: float = 0.05
@@ -145,6 +155,49 @@ class Config:
         """Stable hash of the manifest bytes."""
         data = self.workspace.manifest_path.read_bytes()
         return hashlib.sha256(data).hexdigest()[:16]
+
+    @property
+    def build_config_hash(self) -> str:
+        """Hash of the manifest fields that shape a build tree.
+
+        Only build-affecting fields are hashed, so editing an unrelated
+        section (policy thresholds, preflight limits) keeps existing
+        build trees valid and does not force a rebuild.
+        """
+        payload = json.dumps(
+            {
+                "mode": self.build.mode,
+                "image": self.build.image,
+                "configure_cmd": list(self.build.configure_cmd),
+                "build_cmd": list(self.build.build_cmd),
+                "flags": self.build.flags,
+                "env": dict(sorted(self.build.env.items())),
+                "run_image": self.run.image,
+                "src_template": self.run.src_template,
+                "build_template": self.run.build_template,
+                "docker_args": list(self.run.docker_args),
+                "extra_volumes": list(self.run.extra_volumes),
+            },
+            sort_keys=True,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+    def repo_for(self, variant: Variant | None = None) -> Path:
+        """Absolute source checkout for a variant.
+
+        Args:
+            variant: Variant whose ``source_repo`` overrides the project
+                default; None means the project default.
+
+        Returns:
+            The resolved repository path.
+        """
+        relative = (
+            variant.source_repo
+            if variant is not None and variant.source_repo
+            else self.project.source_repo
+        )
+        return (self.workspace.root / relative).resolve()
 
     def metric(self, name: str) -> MetricConfig:
         """Return a metric definition, falling back to the built-ins."""
@@ -217,6 +270,8 @@ class Config:
                 "build_template": self.run.build_template,
                 "tokens": dict(self.run.tokens),
                 "env": dict(self.run.env),
+                "docker_args": list(self.run.docker_args),
+                "extra_volumes": list(self.run.extra_volumes),
             },
         }
 
@@ -358,6 +413,8 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
             "build_template",
             "tokens",
             "env",
+            "docker_args",
+            "extra_volumes",
         },
     )
     tokens_raw = run_raw.get("tokens", {})
@@ -379,7 +436,19 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
         or "/scratch/build/{key}",
         tokens={str(k): str(v) for k, v in tokens_raw.items()},
         env=_env_table(run_raw.get("env"), "[run].env"),
+        docker_args=_as_str_list(
+            run_raw.get("docker_args"), "[run].docker_args"
+        ),
+        extra_volumes=_as_str_list(
+            run_raw.get("extra_volumes"), "[run].extra_volumes"
+        ),
     )
+    for volume in run.extra_volumes:
+        host, sep, _container = volume.partition(":")
+        if not sep or not host:
+            raise ConfigError(
+                f"[run].extra_volumes entry {volume!r} must be HOST:CONTAINER"
+            )
 
     metrics_raw = _table(data, "metrics", "metrics")
     metrics = dict(BUILTIN_METRICS)
@@ -455,10 +524,25 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
             " ['small', 'large']"
         )
     stage_raw = policy_raw.get("stage_of_record", {})
-    if not isinstance(stage_raw, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) for k, v in stage_raw.items()
-    ):
-        raise ConfigError("[policy].stage_of_record must be a table of strings")
+    if not isinstance(stage_raw, dict):
+        raise ConfigError("[policy].stage_of_record must be a table")
+    stage_of_record: dict[str, tuple[str, ...]] = {}
+    for phase, value in stage_raw.items():
+        if not isinstance(phase, str):
+            raise ConfigError("[policy].stage_of_record keys must be strings")
+        if isinstance(value, str):
+            stage_of_record[phase] = (value,)
+        elif (
+            isinstance(value, list)
+            and value
+            and all(isinstance(v, str) for v in value)
+        ):
+            stage_of_record[phase] = tuple(value)
+        else:
+            raise ConfigError(
+                f"[policy].stage_of_record[{phase!r}] must be a stage name"
+                " or a non-empty list of stage names"
+            )
     logbook_raw = policy_raw.get("logbook", {})
     if not isinstance(logbook_raw, dict) or not all(
         isinstance(k, str) and isinstance(v, str)
@@ -473,7 +557,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
     default_logbook.update({str(k): str(v) for k, v in logbook_raw.items()})
     policy = PolicyConfig(
         regimes=tuple(regimes),
-        stage_of_record={str(k): str(v) for k, v in stage_raw.items()},
+        stage_of_record=stage_of_record,
         require_large_regime=bool(policy_raw.get("require_large_regime", True)),
         mde_micro=_as_float(policy_raw.get("mde_micro", 0.01), "mde_micro"),
         mde_pipeline=_as_float(

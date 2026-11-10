@@ -45,8 +45,17 @@ container mode.
 | `build_template` | string | `/scratch/build/{key}` | Container path of the build tree. |
 | `tokens` | table | `{}` | Extra `@KEY@` values for suite rows. |
 | `env` | table | `{}` | Environment variables for run commands. |
+| `docker_args` | list | `[]` | Extra arguments inserted before the image reference, e.g. `["--runtime=nvidia", "--shm-size=2g"]`. |
+| `extra_volumes` | list | `[]` | Extra bind mounts as `HOST:CONTAINER`; a relative host path resolves against the project root. |
 
 Templates may use `{key}` and `{sha}`.
+
+`docker_args` is how a project reaches runtime features the built-in argv
+does not model: a vendor container runtime, IPC/shm sizing, a network
+mode, or device flags for hardware the `--gpus` shorthand does not cover.
+`extra_volumes` is for data that lives outside the workspace (a dataset,
+a prebuilt image layer); anything the project itself generates belongs
+under the workspace instead.
 
 ## `[metrics]`
 
@@ -81,14 +90,20 @@ Built-ins `wall` and `cpu` are always available.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `regimes` | list | `["small","large"]` | Allowed regime tags. |
-| `stage_of_record` | table | `{}` | phase -> required stage name. |
+| `stage_of_record` | table | `{}` | phase -> required stage, or a list of acceptable stages. |
 | `require_large_regime` | bool | `true` | Accept only large-regime wins. |
 | `mde_micro` | float | `0.01` | MDE target for `input_id IS NULL` comparisons. |
 | `mde_pipeline` | float | `0.05` | MDE target for comparisons across inputs. |
 | `logbook` | table | see below | decision -> file. |
 
+A phase that can legitimately be measured on more than one row lists
+them: `stage_of_record = { sieving = ["sieve_host", "sieve_cpu"] }`. A
+candidate recorded on any listed stage is accepted; a stage outside the
+list is a policy violation.
+
 The default logbook mapping is `accept = IMPROVEMENTS.md`,
-`reject = NEGATIVE.md`, `unresolved = UNRESOLVED.md`.
+`reject = NEGATIVE.md`, `unresolved = UNRESOLVED.md`. Every entry states
+its `decision:` explicitly, in addition to the statistical verdict.
 
 ## `[preflight]`
 
