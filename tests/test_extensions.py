@@ -591,3 +591,16 @@ def test_targets_token_splices_into_separate_arguments() -> None:
         "-j",
         "8",
     ]
+
+
+def test_build_key_changes_with_the_target_list(project: Path) -> None:
+    """Changing what gets built must invalidate the tree."""
+    before = Config.load(project).build_config_hash
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "[build]\n", '[build]\ntargets = ["bench"]\n'
+        ),
+        encoding="utf-8",
+    )
+    assert Config.load(project).build_config_hash != before

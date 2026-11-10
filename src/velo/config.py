@@ -170,6 +170,7 @@ class Config:
                 "image": self.build.image,
                 "configure_cmd": list(self.build.configure_cmd),
                 "build_cmd": list(self.build.build_cmd),
+                "targets": list(self.build.targets),
                 "flags": self.build.flags,
                 "env": dict(sorted(self.build.env.items())),
                 "run_image": self.run.image,
