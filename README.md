@@ -57,6 +57,8 @@ exact image recorded with the run.
   fixtures, and probes.
 - `docs/methodology.md` — statistics, underpowered runs, logbooks.
 - `docs/self-containment.md` — the workspace rules.
+- `docs/gpu/` — offline copies of the GPU kernel and profiling references
+  we work from; start at `docs/gpu/README.md` before optimizing GPU code.
 
 ## License
 

@@ -42,6 +42,38 @@ them with formal statistics, and records decisions.
 - A verdict comes from `velo.analyze`; never from eyeballing numbers.
 - The append-only logbooks are never edited or deleted.
 
+## GPU work
+
+When a project under test runs on a GPU, extra rules apply. Do not propose,
+review or accept a GPU optimization without having read
+`docs/gpu/README.md`, then `docs/gpu/kernel-primer.md` and
+`docs/gpu/xla-tuning-agents.md`. They are third-party transcriptions, the
+author keeps copyright, and they are the reference we work from. Keep their
+source and copyright headers, cite the section you used when you record a
+decision, and do not copy the product names in them into `velo` code.
+
+They are snapshots. With network access, re-check
+<https://www.nabo.dev/blogs/kernel-primer/> and
+<https://www.nabo.dev/blogs/xla-tuning-agents/> first, prefer the live page
+where it differs, and record which version a decision came from. Without
+network access, work from the snapshot and say so.
+
+- State the speed of light for the stage first: `max(bytes / bandwidth,
+  flops / throughput)` from the constants of the target accelerator. If a
+  perfect kernel there cannot move the end-to-end number, optimize
+  elsewhere and say so.
+- Profile before and after. `jax.block_until_ready` around warmed calls,
+  Nsight Systems for the timeline, Nsight Compute for counters. Measure
+  without the profiler before claiming a win.
+- Name the mechanism behind a GPU speedup (occupancy from fewer registers,
+  coalescing, fusion, removed synchronization, less traffic per element).
+  An unexplained speedup is an artifact until it reproduces.
+- Check GPU utilization from a profiler, never from `nvidia-smi`
+  `GPU-Util`.
+- A GPU change must survive the same end-to-end bar as any other change;
+  a faster kernel that costs registers, shared memory or extra preparation
+  can lose overall.
+
 ## Benchmark bar
 
 A performance claim is kept only when all of the following hold:
