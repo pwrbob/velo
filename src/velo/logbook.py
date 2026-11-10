@@ -30,6 +30,7 @@ def _entry(
     regime: str | None = None,
     reachability: str | None = None,
     projection: str | None = None,
+    decision: str | None = None,
 ) -> str:
     p = f"{comparison.p_value:.4g}" if comparison.p_value is not None else "n/a"
     mde = (
@@ -47,6 +48,8 @@ def _entry(
         f" mde_rel = {mde}, alpha = {comparison.alpha}, verdict:"
         f" {comparison.verdict}\n"
     )
+    if decision:
+        lines += f"  decision: {decision}\n"
     if reachability:
         lines += f"  reachability: {reachability}\n"
     if projection:
@@ -68,6 +71,7 @@ def append_entry(
     regime: str | None = None,
     reachability: str | None = None,
     projection: str | None = None,
+    decision: str | None = None,
 ) -> None:
     """Append one entry to a logbook file."""
     if not path.is_file():
@@ -90,6 +94,7 @@ def append_entry(
                 regime=regime,
                 reachability=reachability,
                 projection=projection,
+                decision=decision,
             )
         )
 
@@ -135,6 +140,13 @@ def record_verdict(
             f"no comparison for ({run_a}, {run_b}, {resolved});"
             " run 'velo compare' first"
         )
+    already = store.fetch_decision(int(row["id"]))
+    if already is not None:
+        raise ValueError(
+            f"comparison {row['id']} already decided ({already['decision']})"
+            f" in {already['logbook_file']}; the logbook is append-only,"
+            " so amend the existing entry instead of recording a second one"
+        )
     comparison = comparison_from_row(row)
     decision = policy.decide(
         config.policy,
@@ -160,6 +172,7 @@ def record_verdict(
         t_label=t_label,
         regime=row.get("regime"),
         reachability=reachability or None,
+        decision=str(decision),
     )
     store.insert_decision(
         comparison_id=int(row["id"]),

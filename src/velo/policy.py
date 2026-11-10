@@ -24,6 +24,10 @@ class Decision(StrEnum):
 def stage_of_record(policy: PolicyConfig, phase: str | None, stage: str) -> str:
     """Resolve the stage of record for a candidate.
 
+    A phase may name several acceptable stages (a sieving result is
+    recordable on a whole-host row or on a CPU-only row, for example);
+    the caller's stage is kept when it is one of them.
+
     Args:
         policy: Project policy.
         phase: Candidate phase; None means the caller's stage is used.
@@ -37,15 +41,16 @@ def stage_of_record(policy: PolicyConfig, phase: str | None, stage: str) -> str:
     """
     if not phase:
         return stage
-    fixed = policy.stage_of_record.get(phase)
-    if fixed is None:
+    allowed = policy.stage_of_record.get(phase)
+    if not allowed:
         return stage
-    if stage != fixed:
+    if stage not in allowed:
+        wanted = " or ".join(repr(name) for name in allowed)
         raise ValueError(
-            f"phase {phase!r} requires stage of record {fixed!r},"
+            f"phase {phase!r} requires stage of record {wanted},"
             f" not {stage!r}"
         )
-    return fixed
+    return stage
 
 
 def large_regime_ok(

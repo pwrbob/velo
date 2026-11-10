@@ -3,18 +3,43 @@
 The store is the only writer of comparison verdicts and decisions. It is
 synchronous: a campaign executes rows one at a time, so there is nothing
 to gain from an event loop and a lot to lose in clarity.
+
+SQLite has no ``stddev_samp`` aggregation, which the summary view needs,
+so the store registers it as a user function on every connection. A
+comparison records at most one decision: a second attempt is refused, so
+a verdict can never be silently duplicated in the logbook.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from velo.model import Comparison, Verdict
 from velo.store.migrations import migrate
+
+
+class _StddevSamp:
+    """Sample standard deviation (the ``stddev_samp`` SQL aggregate)."""
+
+    def __init__(self) -> None:
+        self.values: list[float] = []
+
+    def step(self, value: Any) -> None:
+        if value is not None:
+            self.values.append(float(value))
+
+    def finalize(self) -> float | None:
+        count = len(self.values)
+        if count < 2:
+            return None
+        mean = sum(self.values) / count
+        variance = sum((v - mean) ** 2 for v in self.values) / (count - 1)
+        return math.sqrt(variance)
 
 
 def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -32,6 +57,7 @@ class Store:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.execute("PRAGMA journal_mode = WAL")
         self.conn.execute("PRAGMA busy_timeout = 5000")
+        self.conn.create_aggregate("stddev_samp", 1, cast(Any, _StddevSamp))
         migrate(self.conn)
 
     def close(self) -> None:
@@ -231,10 +257,16 @@ class Store:
         self.conn.commit()
 
     def fetch_samples(self, run_id: int, stage: str) -> list[float]:
-        """Return the sample values of one stage, in insertion order."""
+        """Return the sample values of one stage, in insertion order.
+
+        Samples whose process exited non-zero are not measurements and
+        are excluded: a campaign aborts on a bad exit, so this only
+        matters for imported history or for rows recorded before the
+        run was marked failed.
+        """
         rows = self.conn.execute(
             "SELECT value FROM benchmark_samples"
-            " WHERE run_id = ? AND stage = ? ORDER BY id",
+            " WHERE run_id = ? AND stage = ? AND exit_status = 0 ORDER BY id",
             (run_id, stage),
         ).fetchall()
         return [float(r["value"]) for r in rows]
@@ -242,10 +274,14 @@ class Store:
     def fetch_samples_grouped(
         self, run_id: int, stage: str
     ) -> dict[str | None, list[float]]:
-        """Return sample values grouped by input id (None for micro)."""
+        """Return successful sample values grouped by input id.
+
+        ``None`` is the micro (unpaired) group. Failed samples are
+        excluded for the reason given in ``fetch_samples``.
+        """
         rows = self.conn.execute(
             "SELECT input_id, value FROM benchmark_samples"
-            " WHERE run_id = ? AND stage = ? ORDER BY id",
+            " WHERE run_id = ? AND stage = ? AND exit_status = 0 ORDER BY id",
             (run_id, stage),
         ).fetchall()
         grouped: dict[str | None, list[float]] = {}
@@ -389,7 +425,18 @@ class Store:
         logbook_file: str,
         projection_id: int | None = None,
     ) -> int:
-        """Insert one decision and return its id."""
+        """Insert one decision and return its id.
+
+        Raises:
+            ValueError: When the comparison already has a decision, so a
+                verdict can never be duplicated in a logbook.
+        """
+        existing = self.fetch_decision(comparison_id)
+        if existing is not None:
+            raise ValueError(
+                f"comparison {comparison_id} already decided"
+                f" ({existing['decision']}) in {existing['logbook_file']}"
+            )
         cur = self.conn.execute(
             "INSERT INTO benchmark_decisions"
             " (comparison_id, decision, projection_id, reachability_note,"
@@ -405,6 +452,15 @@ class Store:
         )
         self.conn.commit()
         return int(cur.lastrowid or 0)
+
+    def fetch_decision(self, comparison_id: int) -> dict[str, Any] | None:
+        """Return the decision recorded for a comparison, or None."""
+        row = self.conn.execute(
+            "SELECT * FROM benchmark_decisions WHERE comparison_id = ?"
+            " ORDER BY id LIMIT 1",
+            (comparison_id,),
+        ).fetchone()
+        return _row(row)
 
     # -- maintenance ------------------------------------------------
     def fail_orphan_runs(self) -> int:

@@ -33,8 +33,9 @@ them with formal statistics, and records decisions.
 - All state is under `<project>/.velo/`. Children receive `TMPDIR`,
   `HOME`, XDG and cache variables pointing inside that directory.
 - Temporary files always get an explicit `dir=` under the workspace.
-- A variant is `(source_commit, build_flags, env)`; the build cache key
-  includes all three.
+- A variant is `(source_commit, build_flags, env, source_repo)`; the
+  build cache key includes all four plus the build-affecting manifest
+  fields, and nothing else.
 - A campaign is interleaved; never compare runs taken at different
   times without interleaving.
 - A campaign refuses to start on a busy host. `--force` bypasses the

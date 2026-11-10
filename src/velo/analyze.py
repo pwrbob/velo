@@ -58,6 +58,7 @@ def compare_runs(
     alpha: float = 0.05,
     mde_micro: float = 0.01,
     mde_pipeline: float = 0.05,
+    persist: bool = True,
 ) -> dict[str, Comparison]:
     """Compare two runs stage by stage and persist the verdicts.
 
@@ -69,9 +70,15 @@ def compare_runs(
         alpha: Significance threshold.
         mde_micro: Default MDE target for micro stages.
         mde_pipeline: Default MDE target for stages with inputs.
+        persist: Write the comparisons to the store. Set False for a
+            dry run: compute the verdicts without touching the database,
+            which is what verification of imported history uses.
 
     Returns:
-        The comparisons by stage (only stages present in both runs).
+        The comparisons by stage: stages present in both runs with at
+        least one successful sample on each side. A stage without data is
+        skipped with a warning instead of producing a comparison from
+        nothing.
     """
     meta = dict(stage_meta or {})
     if not meta:
@@ -96,6 +103,21 @@ def compare_runs(
         has_inputs = any(key is not None for key in grouped_a) or any(
             key is not None for key in grouped_b
         )
+        if not any(grouped_a.values()) or not any(grouped_b.values()):
+            logger.warning(
+                "stage %s: no successful samples on %s; not comparable,"
+                " skipped",
+                stage,
+                (
+                    "both sides"
+                    if not any(grouped_a.values())
+                    and not any(grouped_b.values())
+                    else (
+                        "baseline" if not any(grouped_a.values()) else "variant"
+                    )
+                ),
+            )
+            continue
         target = info.mde
         if has_inputs:
             a_by_input = {
@@ -125,14 +147,15 @@ def compare_runs(
             )
             regime = info.regime
             phase = info.phase
-        store.insert_comparison(
-            run_a,
-            run_b,
-            stage,
-            comparison,
-            regime=regime,
-            phase=phase,
-        )
+        if persist:
+            store.insert_comparison(
+                run_a,
+                run_b,
+                stage,
+                comparison,
+                regime=regime,
+                phase=phase,
+            )
         logger.info(
             "stage %s: speedup %.4f, p=%s, verdict %s",
             stage,
