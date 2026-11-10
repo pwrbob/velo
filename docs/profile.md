@@ -74,13 +74,19 @@ Each key names a metric usable in a suite row's `metric=` tag.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `kind` | `wall`, `cpu`, `rss`, `regex`, or a plugin name | `wall` | Parser to use. |
+| `kind` | `wall`, `cpu`, `rss`, `regex`, a `module:function` path, or a plugin name | `wall` | Parser to use. |
 | `regex` | string | none | Required for `kind="regex"`. |
 | `group` | int | `1` | Capture group of the number. |
 | `unit` | string | `s` | Unit recorded with the sample. |
 | `direction` | `lower` or `higher` | `lower` | Which direction is better. |
 
-Built-ins `wall` and `cpu` are always available.
+Built-ins `wall` and `cpu` are always available. A metric whose `kind`
+is a `module:function` dotted path is resolved against the project root
+and called with the keywords it declares (`stdout`, `stderr`, `wall`,
+`cpu`, `returncode`); it returns a number (in the metric's `unit`) or a
+`Measurement`. That keeps a tool-specific parser, such as "CPU seconds
+per unit of work reported in the output", inside the project instead of
+requiring an installed plugin.
 
 ## `[phases]`
 

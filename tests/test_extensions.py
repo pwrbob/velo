@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from conftest import make_project
-from velo import build, container, fixtures, logbook, pipeline
+from velo import build, container, fixtures, logbook, metrics, pipeline
 from velo.analyze import compare_runs
 from velo.build import build_key
 from velo.campaign import run_campaign
@@ -543,3 +543,32 @@ def test_targets_token_reaches_the_build_command(project: Path) -> None:
         config.workspace, config, Variant(ref="HEAD", label="baseline")
     )
     assert tree.binary("bench").is_file()
+
+
+def test_metric_kind_may_be_a_project_function(project: Path) -> None:
+    """A metric can point at a parser in the project tree."""
+    (project / "parsers.py").write_text(
+        "def half(*, stdout, stderr, wall):\n" "    return (wall / 2.0, 's')\n",
+        encoding="utf-8",
+    )
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            'fast = { kind = "regex",'
+            ' regex = "checksum=([0-9]+)", unit = "ops" }',
+            'half = { kind = "parsers:half" }',
+        ),
+        encoding="utf-8",
+    )
+    _commit(project, "add a project metric parser")
+    config = Config.load(project)
+    measured = metrics.measure(
+        config.metric("half"),
+        stdout="",
+        stderr="",
+        wall=2.0,
+        cpu=None,
+        config=config,
+    )
+    assert measured.value == 1.0
+    assert measured.unit == "s"

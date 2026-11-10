@@ -246,6 +246,7 @@ def run_once(
             stderr=proc.stderr or "",
             wall=wall,
             cpu=cpu,
+            config=config,
         )
     except Exception as exc:
         raise RunError(f"row {row.name!r}: {exc}\n{tail}") from exc
