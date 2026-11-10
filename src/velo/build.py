@@ -174,6 +174,35 @@ def _tail(proc: subprocess.CompletedProcess[str], lines: int = 20) -> str:
     return "\n".join(text.strip().splitlines()[-lines:])
 
 
+def expand_command(
+    command: tuple[str, ...],
+    context: dict[str, object],
+    targets: tuple[str, ...],
+) -> list[str]:
+    """Expand one manifest command into an argument list.
+
+    A token that is exactly ``@TARGETS@`` splices: it becomes one
+    argument per entry of ``[build].targets``, which is what
+    ``cmake --target a b`` and ``make a b`` expect. Any other token
+    expands in place.
+
+    Args:
+        command: Command from the manifest.
+        context: Values for ``expand``.
+        targets: Values for ``@TARGETS@``.
+
+    Returns:
+        The expanded argument list.
+    """
+    argv: list[str] = []
+    for token in command:
+        if token == "@TARGETS@":
+            argv.extend(targets)
+            continue
+        argv.append(expand(token, **context))  # type: ignore[arg-type]
+    return argv
+
+
 def ensure_built(
     workspace: Workspace,
     config: Config,
@@ -228,9 +257,6 @@ def ensure_built(
         for name, value in config.run.tokens.items()
     }
     extra["FLAGS"] = flags
-    # @TARGETS@ is the space-joined [build].targets list, for a build
-    # system that selects targets explicitly (cmake --target, meson -C).
-    extra["TARGETS"] = " ".join(config.build.targets)
     if config.build.mode == "local":
         context = {
             "threads": int(threads),
@@ -245,7 +271,7 @@ def ensure_built(
         ):
             if not command:
                 continue
-            argv = [expand(token, **context) for token in command]
+            argv = expand_command(command, context, config.build.targets)
             logger.info("build %s: %s", key, " ".join(argv))
             proc = _run_local(
                 argv,
@@ -279,7 +305,7 @@ def ensure_built(
         ):
             if not command:
                 continue
-            argv = [expand(token, **context) for token in command]
+            argv = expand_command(command, context, config.build.targets)
             parts.append(" ".join(shlex.quote(arg) for arg in argv))
         script = " && ".join(parts)
         logger.info("build %s in container: %s", key, script)

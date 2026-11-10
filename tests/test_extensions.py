@@ -572,3 +572,22 @@ def test_metric_kind_may_be_a_project_function(project: Path) -> None:
     )
     assert measured.value == 1.0
     assert measured.unit == "s"
+
+
+def test_targets_token_splices_into_separate_arguments() -> None:
+    """@TARGETS@ is one argument per target, not a joined string."""
+    argv = build.expand_command(
+        ("cmake", "--build", "@BUILD@", "--target", "@TARGETS@", "-j", "8"),
+        {"threads": 8, "src": "/s", "build": "/b", "extra": {}, "env": {}},
+        ("las", "test_trialdiv"),
+    )
+    assert argv == [
+        "cmake",
+        "--build",
+        "/b",
+        "--target",
+        "las",
+        "test_trialdiv",
+        "-j",
+        "8",
+    ]

@@ -33,9 +33,10 @@ change behavior.
 
 `@SRC@` is the exported source tree; `@BUILD@` is the build tree. Both
 paths are absolute on the host in local mode, and under `/scratch/` in
-container mode. `@TARGETS@` expands to `[build].targets` joined by
-spaces, so a project whose build system can name targets builds only
-what its suite runs instead of everything:
+container mode. A token that is exactly `@TARGETS@` expands to **one
+argument per entry** of `[build].targets`, so a project whose build
+system can name targets builds only what its suite runs instead of
+everything:
 
 ```toml
 [build]
