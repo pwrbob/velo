@@ -494,3 +494,32 @@ def test_dry_run_comparison_does_not_write(project: Path) -> None:
         assert store.fetch_comparison(run_a, run_b, "s") is not None
     finally:
         store.close()
+
+
+def test_container_creates_the_scratch_directories(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TMPDIR and HOME must exist inside the scratch mount."""
+    config = Config.load(project)
+    config.workspace.ensure()
+
+    class Done:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(container.subprocess, "run", lambda *a, **k: Done())
+    container.run(
+        "img:1", "true", workspace=config.workspace, workdir="/scratch"
+    )
+    assert (config.workspace.tmp_dir / "tmp").is_dir()
+    assert (config.workspace.tmp_dir / "home").is_dir()
+    container.run(
+        "img:1",
+        "true",
+        workspace=config.workspace,
+        workdir="/scratch",
+        scratch="run-xyz",
+    )
+    assert (config.workspace.tmp_dir / "run-xyz").is_dir()
+    assert (config.workspace.tmp_dir / "home" / "run-xyz").is_dir()

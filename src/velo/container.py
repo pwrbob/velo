@@ -99,12 +99,17 @@ def run(
     if scratch:
         name = f"tmp/{scratch}"
         home = f"home/{scratch}"
-        (workspace.tmp_dir / scratch).mkdir(parents=True, exist_ok=True)
-        (workspace.tmp_dir / "home" / scratch).mkdir(
-            parents=True, exist_ok=True
-        )
+        target = workspace.tmp_dir / scratch
+        home_dir = workspace.tmp_dir / "home" / scratch
     else:
         name, home = "tmp", "home"
+        target = workspace.tmp_dir / "tmp"
+        home_dir = workspace.tmp_dir / "home"
+    # The child gets TMPDIR and HOME under the scratch mount; they must
+    # exist before the container starts (a build step such as autoconf's
+    # config.guess fails outright otherwise).
+    target.mkdir(parents=True, exist_ok=True)
+    home_dir.mkdir(parents=True, exist_ok=True)
     argv = [
         "docker",
         "run",
