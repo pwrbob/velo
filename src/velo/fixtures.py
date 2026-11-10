@@ -141,6 +141,8 @@ def ensure_fixture(
             workspace=workspace,
             workdir=config.run.container_workdir,
             env=build_env,
+            docker_args=config.run.docker_args,
+            extra_volumes=config.run.extra_volumes,
         )
     else:
         try:

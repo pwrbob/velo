@@ -4,12 +4,19 @@ All container runs mount the workspace's build tree at ``/scratch/build``
 and its scratch directory at ``/scratch``. Inside the container the
 temp, home, and cache variables point under ``/scratch`` too, so the
 image never decides where scratch lives.
+
+Projects add runtime flags through ``[run].docker_args`` (device
+passthrough, IPC/shm sizing, network mode) and extra bind mounts through
+``[run].extra_volumes``. A run may also ask for a private scratch
+subdirectory so concurrent or interleaved runs cannot share ``/tmp``.
 """
 
 from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Sequence
+from pathlib import Path
 
 from velo.workspace import Workspace
 
@@ -60,6 +67,9 @@ def run(
     env: dict[str, str] | None = None,
     gpus: str | None = None,
     timeout: float | None = None,
+    docker_args: Sequence[str] = (),
+    extra_volumes: Sequence[str] = (),
+    scratch: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run one shell command inside the project's container sandbox.
 
@@ -71,6 +81,13 @@ def run(
         env: Extra environment variables (TMPDIR/HOME are always set).
         gpus: Optional ``--gpus`` device specification.
         timeout: Optional timeout in seconds.
+        docker_args: Extra arguments inserted before the image reference,
+            e.g. ``["--runtime=nvidia", "--shm-size=2g"]``.
+        extra_volumes: Extra bind mounts as ``HOST:CONTAINER`` strings;
+            relative host paths resolve against the project root.
+        scratch: Optional scratch subdirectory name. When set, TMPDIR and
+            HOME point at a private directory under the workspace
+            scratch mount, so interleaved runs cannot collide.
 
     Returns:
         The completed process.
@@ -79,6 +96,15 @@ def run(
         ContainerError: When docker cannot be executed.
     """
     workspace.ensure()
+    if scratch:
+        name = f"tmp/{scratch}"
+        home = f"home/{scratch}"
+        (workspace.tmp_dir / scratch).mkdir(parents=True, exist_ok=True)
+        (workspace.tmp_dir / "home" / scratch).mkdir(
+            parents=True, exist_ok=True
+        )
+    else:
+        name, home = "tmp", "home"
     argv = [
         "docker",
         "run",
@@ -94,9 +120,9 @@ def run(
         "-w",
         workdir,
         "-e",
-        f"TMPDIR={CONTAINER_SCRATCH_MOUNT}/tmp",
+        f"TMPDIR={CONTAINER_SCRATCH_MOUNT}/{name}",
         "-e",
-        f"HOME={CONTAINER_SCRATCH_MOUNT}/home",
+        f"HOME={CONTAINER_SCRATCH_MOUNT}/{home}",
         "-e",
         f"XDG_CACHE_HOME={CONTAINER_SCRATCH_MOUNT}/cache/xdg",
         "-e",
@@ -106,8 +132,11 @@ def run(
     ]
     if gpus:
         argv.extend(["--gpus", gpus])
+    for volume in extra_volumes:
+        argv.extend(["-v", _absolute_volume(workspace, volume)])
     for key, value in (env or {}).items():
         argv.extend(["-e", f"{key}={value}"])
+    argv.extend(docker_args)
     argv.extend([image, "sh", "-lc", command])
     try:
         return subprocess.run(
@@ -119,3 +148,14 @@ def run(
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ContainerError(f"failed to run docker: {exc}") from exc
+
+
+def _absolute_volume(workspace: Workspace, volume: str) -> str:
+    """Resolve the host side of a mount relative to the project root."""
+    host, sep, rest = volume.partition(":")
+    if not sep:
+        return volume
+    path = Path(host)
+    if not path.is_absolute():
+        path = (workspace.root / path).resolve()
+    return f"{path}:{rest}"

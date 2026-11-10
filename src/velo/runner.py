@@ -133,6 +133,8 @@ def _run(
                 workdir=config.run.container_workdir,
                 env=run_env,
                 gpus=gpus,
+                docker_args=config.run.docker_args,
+                extra_volumes=config.run.extra_volumes,
             )
             times_path = run_dir / "times.txt"
             cpu = (
