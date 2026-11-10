@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from conftest import make_project
-from velo import container, fixtures, logbook, pipeline
+from velo import build, container, fixtures, logbook, pipeline
 from velo.analyze import compare_runs
 from velo.build import build_key
 from velo.campaign import run_campaign
@@ -523,3 +523,23 @@ def test_container_creates_the_scratch_directories(
     )
     assert (config.workspace.tmp_dir / "run-xyz").is_dir()
     assert (config.workspace.tmp_dir / "home" / "run-xyz").is_dir()
+
+
+def test_targets_token_reaches_the_build_command(project: Path) -> None:
+    """@TARGETS@ is the manifest target list, space-joined."""
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            'build_cmd = ["cc", "-O2", "-o", "@BUILD@/bench", "@SRC@/bench.c"]',
+            'targets = ["-DWORKLOAD=1"]\n'
+            'build_cmd = ["cc", "-O2", "@TARGETS@", "-o", "@BUILD@/bench",'
+            ' "@SRC@/bench.c"]',
+        ),
+        encoding="utf-8",
+    )
+    config = Config.load(project)
+    assert config.build.targets == ("-DWORKLOAD=1",)
+    tree = build.ensure_built(
+        config.workspace, config, Variant(ref="HEAD", label="baseline")
+    )
+    assert tree.binary("bench").is_file()

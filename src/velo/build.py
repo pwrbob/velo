@@ -228,6 +228,9 @@ def ensure_built(
         for name, value in config.run.tokens.items()
     }
     extra["FLAGS"] = flags
+    # @TARGETS@ is the space-joined [build].targets list, for a build
+    # system that selects targets explicitly (cmake --target, meson -C).
+    extra["TARGETS"] = " ".join(config.build.targets)
     if config.build.mode == "local":
         context = {
             "threads": int(threads),

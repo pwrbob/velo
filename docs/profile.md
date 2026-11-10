@@ -27,13 +27,24 @@ change behavior.
 | `image` | string | none | Container image (required for container mode). |
 | `configure_cmd` | list | none | Optional configure step. Tokens: `@SRC@`, `@BUILD@`. |
 | `build_cmd` | list | none | Build step. Tokens: `@SRC@`, `@BUILD@`, `@THREADS@`, `@FLAGS@`. |
-| `targets` | list | `[]` | Informational list of build targets. |
+| `targets` | list | `[]` | Targets the build needs; expands to `@TARGETS@` (space-joined). |
 | `flags` | string | `""` | Default build flags, part of the variant identity. |
 | `env` | table | `{}` | Environment variables for build commands. |
 
 `@SRC@` is the exported source tree; `@BUILD@` is the build tree. Both
 paths are absolute on the host in local mode, and under `/scratch/` in
-container mode.
+container mode. `@TARGETS@` expands to `[build].targets` joined by
+spaces, so a project whose build system can name targets builds only
+what its suite runs instead of everything:
+
+```toml
+[build]
+targets = ["bench_a", "bench_b"]
+build_cmd = ["cmake", "--build", "@BUILD@", "--target", "@TARGETS@", "-j", "@THREADS@"]
+```
+
+Leave `@TARGETS@` out of `build_cmd` (or `targets` empty) to build the
+default target set.
 
 ## `[run]`
 
