@@ -216,6 +216,7 @@ def run_pipeline_once(
                 else str(tree.tree)
             ),
             inputs=inputs,
+            current_input=next(iter(inputs.values()), None),
             env=workspace.child_env({**config.run.env, **tree.variant.env}),
             extra=extra,
         )
@@ -368,6 +369,30 @@ def run_pipeline_campaign(
             zip(variants, trees, strict=True)
         )
     }
+    if config.run.warmup > 0:
+        for tree in trees:
+            for input_id, path in sorted(inputs.items()):
+                for _ in range(config.run.warmup):
+                    wall, code, _phases, tail = run_pipeline_once(
+                        workspace,
+                        config,
+                        tree,
+                        inputs={input_id: path},
+                        threads=threads,
+                        gpus=gpus,
+                        input_id=input_id,
+                    )
+                    if code != 0:
+                        raise PipelineError(
+                            f"warm-up {tree.variant.label} input {input_id}"
+                            f" exited {code}:\n{tail}"
+                        )
+                    logger.info(
+                        "warm-up %s input %s: %.3f s (discarded)",
+                        tree.variant.label,
+                        input_id,
+                        wall,
+                    )
     try:
         for label, _round, _rep in interleave_schedule(
             rounds, reps, tuple(labels)

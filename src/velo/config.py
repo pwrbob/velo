@@ -90,6 +90,7 @@ class PipelineConfig:
 
     command: tuple[str, ...] = ()
     workdir: str | None = None
+    inputs: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -505,10 +506,11 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
     )
 
     pipeline_raw = _table(data, "pipeline", "pipeline")
-    _unknown("pipeline", pipeline_raw, {"command", "workdir"})
+    _unknown("pipeline", pipeline_raw, {"command", "workdir", "inputs"})
     pipeline = PipelineConfig(
         command=_as_cmd(pipeline_raw.get("command"), "pipeline.command"),
         workdir=_as_opt_str(pipeline_raw.get("workdir"), "pipeline.workdir"),
+        inputs=_env_table(pipeline_raw.get("inputs"), "[pipeline].inputs"),
     )
 
     policy_raw = _table(data, "policy", "policy")

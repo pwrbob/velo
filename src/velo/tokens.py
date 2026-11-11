@@ -24,6 +24,7 @@ def expand(
     src: str | None = None,
     build: str | None = None,
     inputs: Mapping[str, str] | None = None,
+    current_input: str | None = None,
     fixtures: Mapping[str, str] | None = None,
     env: Mapping[str, str] | None = None,
     extra: Mapping[str, str] | None = None,
@@ -31,8 +32,8 @@ def expand(
     """Expand every token in ``text``.
 
     Built-in tokens:
-        ``@THREADS@``, ``@SRC@``, ``@BUILD@``, ``@INPUT:<id>@``,
-        ``@FIXTURE:<name>@``, ``@ENV:<name>@``.
+        ``@THREADS@``, ``@SRC@``, ``@BUILD@``, ``@INPUT@``,
+        ``@INPUT:<id>@``, ``@FIXTURE:<name>@``, ``@ENV:<name>@``.
 
     Args:
         text: String with zero or more tokens.
@@ -40,6 +41,8 @@ def expand(
         src: Value for ``@SRC@``.
         build: Value for ``@BUILD@``.
         inputs: Map of input ids to paths for ``@INPUT:<id>@``.
+        current_input: Value for ``@INPUT@``, the input of the run in
+            progress (pipeline mode).
         fixtures: Map of fixture names to paths for ``@FIXTURE:<name>@``.
         env: Map of variable names for ``@ENV:<name>@``.
         extra: Project-defined tokens (without the surrounding ``@``).
@@ -67,6 +70,10 @@ def expand(
             if build is None:
                 raise TokenError("@BUILD@ used but no build tree is set")
             return build
+        if token == "INPUT":
+            if current_input is None:
+                raise TokenError("@INPUT@ used but no input is set")
+            return current_input
         if token.startswith("INPUT:"):
             key = token[len("INPUT:") :]
             if not inputs or key not in inputs:

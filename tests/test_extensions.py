@@ -19,6 +19,7 @@ from velo import (
     metrics,
     pipeline,
 )
+from velo import project as project_mod
 from velo import runner as runner_mod
 from velo.analyze import compare_runs
 from velo.build import build_key
@@ -671,3 +672,73 @@ def test_warmup_runs_are_discarded(
     finally:
         check.close()
     assert stored == 8
+
+
+def _pipeline_run(store: Store, project_name: str, commit: str) -> int:
+    """Insert a finished pipeline run with two stages at two inputs."""
+    hardware = store.hardware_id("host", "cpu", 8)
+    run = store.insert_run(
+        project=project_name,
+        source_commit=commit,
+        variant=commit,
+        granularity="pipeline",
+        hardware_id=hardware,
+    )
+    for input_id, total, linalg in (
+        ("c60", 100.0, 20.0),
+        ("c80", 400.0, 160.0),
+    ):
+        store.insert_sample(
+            run_id=run,
+            stage="total",
+            binary="pipeline",
+            value=total,
+            wall_seconds=total,
+            input_id=input_id,
+        )
+        for stage, value in (("linalg", linalg), ("sieving", total - linalg)):
+            store.insert_sample(
+                run_id=run,
+                stage=stage,
+                binary="pipeline",
+                value=value,
+                cpu_seconds=value,
+                input_id=input_id,
+                metric="phase",
+            )
+    store.finish_run(run)
+    return run
+
+
+def test_projection_uses_measured_shares(project: Path) -> None:
+    """A stage of 40% that gets 2x faster buys 1.25x on the whole run."""
+    config = Config.load(project)
+    store = Store(config.workspace.db_path)
+    try:
+        run_a = _pipeline_run(store, "demo", "a")
+        run_b = _pipeline_run(store, "demo", "b")
+        compare_runs(store, run_a, run_b)
+        projection = project_mod.project_comparison(
+            store, run_a, run_b, stage="linalg", speedup=2.0
+        )
+        # At c80 linalg is 160 of 400 = 40%.
+        assert projection.share == pytest.approx(0.40)
+        assert projection.shares_input == "c80"
+        assert projection.projected_speedup == pytest.approx(1.25)
+        assert "linalg" in project_mod.describe(projection)
+    finally:
+        store.close()
+
+
+def test_projection_rejects_an_unknown_stage(project: Path) -> None:
+    config = Config.load(project)
+    store = Store(config.workspace.db_path)
+    try:
+        run_a = _pipeline_run(store, "demo", "a")
+        run_b = _pipeline_run(store, "demo", "b")
+        with pytest.raises(project_mod.ProjectionError, match="no comparison"):
+            project_mod.project_comparison(
+                store, run_a, run_b, stage="nope", speedup=2.0
+            )
+    finally:
+        store.close()

@@ -18,6 +18,7 @@ from velo import (
     logbook,
     pipeline,
     preflight,
+    project,
     report,
     runner,
 )
@@ -326,7 +327,10 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
             store,
             config,
             variants=_variants(args),
-            inputs=_parse_inputs(args.input),
+            inputs={
+                **config.pipeline.inputs,
+                **_parse_inputs(args.input),
+            },
             rounds=args.rounds,
             reps=args.reps,
             threads=args.threads,
@@ -419,6 +423,29 @@ def _cmd_gate(args: argparse.Namespace) -> int:
             failed = True
     print("gate failed" if failed else "gate passed")
     return 1 if failed else 0
+
+
+def _cmd_project(args: argparse.Namespace) -> int:
+    config = _config(args)
+    store = _open_store(config)
+    try:
+        projection = project.project_comparison(
+            store,
+            args.run_a,
+            args.run_b,
+            stage=args.stage,
+            speedup=args.speedup,
+            shares_input=args.shares_input,
+        )
+        print(project.describe(projection))
+        if args.save:
+            row = store.fetch_comparison(args.run_a, args.run_b, args.stage)
+            assert row is not None
+            projection_id = project.persist(store, projection, int(row["id"]))
+            print(f"projection {projection_id} stored")
+    finally:
+        store.close()
+    return 0
 
 
 def _cmd_plan(args: argparse.Namespace) -> int:
@@ -552,6 +579,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("compare", _cmd_compare),
         ("decide", _cmd_decide),
         ("gate", _cmd_gate),
+        ("project", _cmd_project),
         ("plan", _cmd_plan),
         ("report", _cmd_report),
         ("export", _cmd_export),
@@ -614,6 +642,31 @@ def build_parser() -> argparse.ArgumentParser:
     gate.add_argument("--run-a", type=int, required=True)
     gate.add_argument("--run-b", type=int, required=True)
     gate.add_argument("--allow-underpowered", action="store_true")
+
+    proj = sub.choices["project"]
+    proj.add_argument("--run-a", type=int, required=True)
+    proj.add_argument("--run-b", type=int, required=True)
+    proj.add_argument(
+        "--stage",
+        required=True,
+        help="pipeline stage whose speedup is projected",
+    )
+    proj.add_argument(
+        "--speedup",
+        type=float,
+        default=None,
+        help="override the measured speedup (e.g. a kernel number)",
+    )
+    proj.add_argument(
+        "--shares-input",
+        default=None,
+        help="input to measure the stage shares at (default: the largest)",
+    )
+    proj.add_argument(
+        "--save",
+        action="store_true",
+        help="store the projection for the decision record",
+    )
 
     plan = sub.choices["plan"]
     plan.add_argument("--mde", type=float, required=True)

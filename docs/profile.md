@@ -109,8 +109,18 @@ requiring an installed plugin.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `command` | list | Whole-program command. Tokens: `@SRC@`, `@BUILD@`, `@INPUT:id@`, `@THREADS@`. |
+| `command` | list | Whole-program command. Tokens: `@SRC@`, `@BUILD@`, `@INPUT@`, `@INPUT:id@`, `@THREADS@`. |
 | `workdir` | string | Working directory (defaults to the build tree). |
+| `inputs` | table | id -> path, the input set the pipeline runs over. Merged with `--input` (the CLI wins). |
+
+`@INPUT@` expands to the input of the run in progress, which is what a
+ladder of sizes needs: one command, one entry per input in `[pipeline].inputs`.
+
+```toml
+[pipeline]
+command = ["./bench/run-one.sh", "@INPUT@"]
+inputs = { c60 = "inputs/c60", c80 = "inputs/c80" }
+```
 
 ## `[policy]`
 
