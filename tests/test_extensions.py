@@ -81,6 +81,19 @@ def test_build_key_changes_with_build_command(project: Path) -> None:
     assert Config.load(project).build_config_hash != before
 
 
+def test_build_key_ignores_warmup_settings(project: Path) -> None:
+    """How often a run is repeated must not invalidate the build tree."""
+    before = Config.load(project).build_config_hash
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "[run]\n", "[run]\nwarmup = 3\n"
+        ),
+        encoding="utf-8",
+    )
+    assert Config.load(project).build_config_hash == before
+
+
 def test_build_key_differs_per_repo() -> None:
     one = build_key("abc", repo="/a")
     two = build_key("abc", repo="/b")

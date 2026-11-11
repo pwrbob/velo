@@ -182,8 +182,6 @@ class Config:
                 "build_template": self.run.build_template,
                 "docker_args": list(self.run.docker_args),
                 "extra_volumes": list(self.run.extra_volumes),
-                "warmup": self.run.warmup,
-                "warmup_below": self.run.warmup_below,
             },
             sort_keys=True,
         )
