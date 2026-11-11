@@ -119,10 +119,14 @@ requiring an installed plugin.
 | --- | --- | --- |
 | `command` | list | Whole-program command. Tokens: `@SRC@`, `@BUILD@`, `@INPUT@`, `@INPUT:id@`, `@THREADS@`. |
 | `workdir` | string | Working directory (defaults to the build tree). |
-| `inputs` | table | id -> path, the input set the pipeline runs over. Merged with `--input` (the CLI wins). |
+| `inputs` | table | id -> path, the input set the pipeline runs over when `--input` is not given. |
 
 `@INPUT@` expands to the input of the run in progress, which is what a
 ladder of sizes needs: one command, one entry per input in `[pipeline].inputs`.
+`velo pipeline --input id=path` names the inputs a campaign runs and
+overrides their paths, so a manifest can declare the whole ladder while a
+command line narrows a campaign to the one case under study; without the
+flag every declared input runs.
 
 ```toml
 [pipeline]

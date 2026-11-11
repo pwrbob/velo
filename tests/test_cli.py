@@ -88,3 +88,33 @@ def test_campaign_accepts_force() -> None:
         ]
     )
     assert args.force is True
+
+
+def test_pipeline_inputs_default_to_the_manifest(project: Path) -> None:
+    from velo.cli import _pipeline_inputs
+
+    config = _with_pipeline_inputs(project, {"small": "in/small"})
+    assert _pipeline_inputs(config, None) == {"small": "in/small"}
+
+
+def _with_pipeline_inputs(project: Path, inputs: dict[str, str]) -> object:
+    from velo.config import Config
+
+    manifest = project / "velo.toml"
+    declared = ", ".join(f'{key} = "{path}"' for key, path in inputs.items())
+    text = manifest.read_text(encoding="utf-8")
+    text += "\n[pipeline]\ncommand = ['./run.sh', '@INPUT@']\n"
+    text += f"inputs = {{ {declared} }}\n"
+    manifest.write_text(text, encoding="utf-8")
+    return Config.load(project)
+
+
+def test_pipeline_input_flag_selects_the_inputs(project: Path) -> None:
+    """Naming an input runs only that input, with the path it was given."""
+    from velo.cli import _pipeline_inputs
+
+    config = _with_pipeline_inputs(
+        project, {"small": "in/small", "big": "in/big"}
+    )
+    chosen = _pipeline_inputs(config, ["big=/data/big"])
+    assert chosen == {"big": "/data/big"}

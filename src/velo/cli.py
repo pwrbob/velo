@@ -319,6 +319,20 @@ def _parse_inputs(values: list[str] | None) -> dict[str, str]:
     return mapping
 
 
+def _pipeline_inputs(
+    config: Config, values: list[str] | None
+) -> dict[str, str]:
+    """Resolve which pipeline inputs this campaign runs.
+
+    ``--input id=path`` both names the inputs to run and overrides their
+    paths, so a manifest may declare a whole ladder while a command line
+    narrows it to the one case under study. Without the flag every
+    declared input runs.
+    """
+    chosen = _parse_inputs(values)
+    return chosen or dict(config.pipeline.inputs)
+
+
 def _cmd_pipeline(args: argparse.Namespace) -> int:
     config = _config(args)
     store = _open_store(config)
@@ -327,10 +341,7 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
             store,
             config,
             variants=_variants(args),
-            inputs={
-                **config.pipeline.inputs,
-                **_parse_inputs(args.input),
-            },
+            inputs=_pipeline_inputs(config, args.input),
             rounds=args.rounds,
             reps=args.reps,
             threads=args.threads,
@@ -619,7 +630,11 @@ def build_parser() -> argparse.ArgumentParser:
     pipe = sub.choices["pipeline"]
     _add_variants(pipe)
     _add_campaign_options(pipe)
-    pipe.add_argument("--input", action="append", help="id=path")
+    pipe.add_argument(
+        "--input",
+        action="append",
+        help="id=path, restrict the campaign to these inputs",
+    )
     pipe.add_argument("--input-set-version", default=None)
 
     compare = sub.choices["compare"]
