@@ -11,7 +11,15 @@ from pathlib import Path
 import pytest
 
 from conftest import make_project
-from velo import build, container, fixtures, logbook, metrics, pipeline
+from velo import (
+    build,
+    container,
+    fixtures,
+    logbook,
+    metrics,
+    pipeline,
+)
+from velo import runner as runner_mod
 from velo.analyze import compare_runs
 from velo.build import build_key
 from velo.campaign import run_campaign
@@ -604,3 +612,62 @@ def test_build_key_changes_with_the_target_list(project: Path) -> None:
         encoding="utf-8",
     )
     assert Config.load(project).build_config_hash != before
+
+
+def test_warmup_runs_are_discarded(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Warm-up executions happen but never become samples."""
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "[run]\n", "[run]\nwarmup = 2\n"
+        ),
+        encoding="utf-8",
+    )
+    _commit(project, "add a warm-up")
+    config = Config.load(project)
+    assert config.run.warmup == 2
+
+    seen: list[float] = []
+    real = runner_mod.run_once
+
+    def counting(*args: object, **kwargs: object) -> object:
+        sample = real(*args, **kwargs)  # type: ignore[arg-type]
+        seen.append(float(sample.value))
+        return sample
+
+    monkeypatch.setattr(runner_mod, "run_once", counting)
+    store = Store(config.workspace.db_path)
+    try:
+        rows = load_suite(
+            project / "suite.rc",
+            metrics=config.metrics,
+            regimes=config.policy.regimes,
+        )
+        result = run_campaign(
+            store,
+            config,
+            variants=[
+                Variant(ref="HEAD", label="baseline"),
+                Variant(ref="HEAD", label="variant"),
+            ],
+            rows=rows[:1],
+            rounds=2,
+            reps=2,
+            threads=1,
+        )
+    finally:
+        store.close()
+
+    # 2 variants x (2 warm-up + 2 rounds x 2 reps) = 12 executions,
+    # 8 of which are samples.
+    assert len(seen) == 12
+    check = Store(config.workspace.db_path)
+    try:
+        stored = sum(
+            len(check.fetch_samples(run_id, "small")) for run_id in result.runs
+        )
+    finally:
+        check.close()
+    assert stored == 8

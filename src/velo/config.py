@@ -6,6 +6,7 @@ of silently changing what gets measured.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import tomllib
@@ -72,6 +73,7 @@ class RunConfig:
     env: Mapping[str, str] = field(default_factory=dict)
     docker_args: tuple[str, ...] = ()
     extra_volumes: tuple[str, ...] = ()
+    warmup: int = 0
 
 
 @dataclass(frozen=True)
@@ -178,6 +180,7 @@ class Config:
                 "build_template": self.run.build_template,
                 "docker_args": list(self.run.docker_args),
                 "extra_volumes": list(self.run.extra_volumes),
+                "warmup": self.run.warmup,
             },
             sort_keys=True,
         )
@@ -273,6 +276,7 @@ class Config:
                 "env": dict(self.run.env),
                 "docker_args": list(self.run.docker_args),
                 "extra_volumes": list(self.run.extra_volumes),
+                "warmup": self.run.warmup,
             },
         }
 
@@ -416,6 +420,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
             "env",
             "docker_args",
             "extra_volumes",
+            "warmup",
         },
     )
     tokens_raw = run_raw.get("tokens", {})
@@ -444,6 +449,10 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
             run_raw.get("extra_volumes"), "[run].extra_volumes"
         ),
     )
+    warmup = int(_as_float(run_raw.get("warmup", 0), "[run].warmup"))
+    if warmup < 0:
+        raise ConfigError("[run].warmup must be >= 0")
+    run = dataclasses.replace(run, warmup=warmup)
     for volume in run.extra_volumes:
         host, sep, _container = volume.partition(":")
         if not sep or not host:

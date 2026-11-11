@@ -27,6 +27,7 @@ from velo.fixtures import FixtureSpec, ensure_fixture
 from velo.interleave import interleave_schedule
 from velo.model import BenchRow, Comparison, Variant
 from velo.store import Store
+from velo.workspace import Workspace
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,50 @@ def _row_params(rows: list[BenchRow], config: Config) -> dict[str, object]:
         }
         for row in rows
     }
+
+
+def _warm_up(
+    workspace: Workspace,
+    config: Config,
+    rows: list[BenchRow],
+    trees: list[build.BuildTree],
+    *,
+    threads: int,
+    inputs: Mapping[str, str] | None,
+    fixtures: Mapping[str, Mapping[str, str]],
+    gpus: str | None,
+) -> None:
+    """Run each row once per variant and throw the result away.
+
+    A program's first execution often pays a one-off cost that never
+    returns: building a cache, faulting a large input into page cache, or
+    JIT warm-up. Measured cold, that sample is a large outlier at the
+    start of every arm; it inflates the variance enormously and hides
+    real effects. The cost is one extra execution per row per variant.
+    """
+    if config.run.warmup <= 0:
+        return
+    for tree in trees:
+        paths = fixtures.get(tree.key)
+        for row in rows:
+            for _ in range(config.run.warmup):
+                sample = runner.run_once(
+                    workspace,
+                    config,
+                    tree,
+                    row,
+                    threads=threads,
+                    inputs=inputs,
+                    fixtures=paths,
+                    gpus=gpus,
+                )
+                logger.info(
+                    "warm-up %s %s: %.6g %s (discarded)",
+                    tree.variant.label,
+                    sample.stage,
+                    sample.value,
+                    sample.unit,
+                )
 
 
 def serialized_campaign(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -205,6 +250,16 @@ def run_campaign(
             zip(variants, trees, strict=True)
         )
     }
+    _warm_up(
+        workspace,
+        config,
+        rows,
+        trees,
+        threads=threads,
+        inputs=inputs,
+        fixtures=per_tree_fixtures,
+        gpus=gpus,
+    )
     schedule = interleave_schedule(rounds, reps, tuple(labels))
     try:
         for label, round_number, repetition in schedule:

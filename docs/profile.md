@@ -59,8 +59,17 @@ default target set.
 | `env` | table | `{}` | Environment variables for run commands. |
 | `docker_args` | list | `[]` | Extra arguments inserted before the image reference, e.g. `["--runtime=nvidia", "--shm-size=2g"]`. |
 | `extra_volumes` | list | `[]` | Extra bind mounts as `HOST:CONTAINER`; a relative host path resolves against the project root. |
+| `warmup` | int | `0` | Executions per row per variant to run and discard before sampling. |
 
 Templates may use `{key}` and `{sha}`.
+
+`warmup` exists because a program's first execution is often not the
+program: it builds a cache, faults its input into page cache, or pays a
+JIT bill that never returns. One cold sample at the start of each arm is
+enough to inflate the variance by two orders of magnitude and hide a
+real effect, so a project with an expensive first run asks for one
+warm-up execution per row per variant (they cost one extra execution
+each and are never recorded).
 
 `docker_args` is how a project reaches runtime features the built-in argv
 does not model: a vendor container runtime, IPC/shm sizing, a network
