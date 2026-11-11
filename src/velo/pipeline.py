@@ -225,7 +225,14 @@ def run_pipeline_once(
     import time
 
     scratch = f"pipeline-{uuid4().hex}"
-    run_dir = workspace.tmp_dir / scratch
+    # In container mode the child sees /scratch/tmp/<scratch>; on the host
+    # that is <state>/tmp/tmp/<scratch>. Local mode points TMPDIR straight
+    # at the directory it creates.
+    run_dir = (
+        workspace.tmp_dir / "tmp" / scratch
+        if config.build.mode == "container"
+        else workspace.tmp_dir / scratch
+    )
     run_dir.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     if config.build.mode == "container":
@@ -369,30 +376,7 @@ def run_pipeline_campaign(
             zip(variants, trees, strict=True)
         )
     }
-    if config.run.warmup > 0:
-        for tree in trees:
-            for input_id, path in sorted(inputs.items()):
-                for _ in range(config.run.warmup):
-                    wall, code, _phases, tail = run_pipeline_once(
-                        workspace,
-                        config,
-                        tree,
-                        inputs={input_id: path},
-                        threads=threads,
-                        gpus=gpus,
-                        input_id=input_id,
-                    )
-                    if code != 0:
-                        raise PipelineError(
-                            f"warm-up {tree.variant.label} input {input_id}"
-                            f" exited {code}:\n{tail}"
-                        )
-                    logger.info(
-                        "warm-up %s input %s: %.3f s (discarded)",
-                        tree.variant.label,
-                        input_id,
-                        wall,
-                    )
+    warmed: dict[tuple[str, str], int] = {}
     try:
         for label, _round, _rep in interleave_schedule(
             rounds, reps, tuple(labels)
@@ -413,6 +397,31 @@ def run_pipeline_campaign(
                         f"pipeline {label} input {input_id} exited"
                         f" {code}:\n{tail}"
                     )
+                # Warm-up applies only to a run short enough that its
+                # one-off cost dominates the sample; repeating a long
+                # factorization would waste the bulk of the campaign's
+                # wall time for a cost that is noise at that scale.
+                key = (tree.key, input_id)
+                remaining = warmed.get(key, config.run.warmup)
+                if remaining > 0 and wall <= config.run.warmup_below:
+                    logger.info(
+                        "warm-up %s input %s: %.1f s <= %.1f s (discarded)",
+                        label,
+                        input_id,
+                        wall,
+                        config.run.warmup_below,
+                    )
+                    warmed[key] = remaining - 1
+                    continue
+                if remaining > 0:
+                    logger.info(
+                        "no warm-up for %s input %s: %.1f s > %.1f s",
+                        label,
+                        input_id,
+                        wall,
+                        config.run.warmup_below,
+                    )
+                warmed[key] = 0
                 store.insert_sample(
                     run_id=run_ids[index],
                     stage="total",

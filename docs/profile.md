@@ -59,7 +59,8 @@ default target set.
 | `env` | table | `{}` | Environment variables for run commands. |
 | `docker_args` | list | `[]` | Extra arguments inserted before the image reference, e.g. `["--runtime=nvidia", "--shm-size=2g"]`. |
 | `extra_volumes` | list | `[]` | Extra bind mounts as `HOST:CONTAINER`; a relative host path resolves against the project root. |
-| `warmup` | int | `0` | Executions per row per variant to run and discard before sampling. |
+| `warmup` | int | `0` | Executions to discard per row per variant, when they are short (see `warmup_below`). |
+| `warmup_below` | float | `1.0` | Duration in seconds below which a warm-up execution may be discarded. |
 
 Templates may use `{key}` and `{sha}`.
 
@@ -67,9 +68,16 @@ Templates may use `{key}` and `{sha}`.
 program: it builds a cache, faults its input into page cache, or pays a
 JIT bill that never returns. One cold sample at the start of each arm is
 enough to inflate the variance by two orders of magnitude and hide a
-real effect, so a project with an expensive first run asks for one
-warm-up execution per row per variant (they cost one extra execution
-each and are never recorded).
+real effect.
+
+It is bounded by `warmup_below`, because warm-up is only worth its cost
+while the one-off effect is a large fraction of the sample: `velo` runs
+the row, and discards that execution only if it finished within
+`warmup_below` seconds, repeating up to `warmup` times. A run that takes
+longer than the bound is kept as the sample — repeating a twenty-minute
+factorization to save a cache build would waste the campaign's wall time
+for an effect that is noise at that scale. Both micro and pipeline
+campaigns follow the same rule.
 
 `docker_args` is how a project reaches runtime features the built-in argv
 does not model: a vendor container runtime, IPC/shm sizing, a network

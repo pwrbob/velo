@@ -185,7 +185,7 @@ def test_container_run_passes_docker_args_and_volumes(
     assert argv[argv.index("--runtime=nvidia") + 1] == "img:1"
     assert f"{project.resolve() / 'data'}:/data" in argv
     assert "TMPDIR=/scratch/tmp/run-abc" in argv
-    assert (config.workspace.tmp_dir / "run-abc").is_dir()
+    assert (config.workspace.tmp_dir / "tmp" / "run-abc").is_dir()
 
 
 def test_fixtures_built_once_and_injected(project: Path) -> None:
@@ -530,7 +530,7 @@ def test_container_creates_the_scratch_directories(
         workdir="/scratch",
         scratch="run-xyz",
     )
-    assert (config.workspace.tmp_dir / "run-xyz").is_dir()
+    assert (config.workspace.tmp_dir / "tmp" / "run-xyz").is_dir()
     assert (config.workspace.tmp_dir / "home" / "run-xyz").is_dir()
 
 
@@ -661,9 +661,10 @@ def test_warmup_runs_are_discarded(
     finally:
         store.close()
 
-    # 2 variants x (2 warm-up + 2 rounds x 2 reps) = 12 executions,
-    # 8 of which are samples.
-    assert len(seen) == 12
+    # 2 variants x (1 discarded warm-up + 2 rounds x 2 reps) = 10
+    # executions, 8 of which are samples: the warm-up happens once per
+    # (variant, stage), inline, and only because the row is fast.
+    assert len(seen) == 10
     check = Store(config.workspace.db_path)
     try:
         stored = sum(
@@ -742,3 +743,52 @@ def test_projection_rejects_an_unknown_stage(project: Path) -> None:
             )
     finally:
         store.close()
+
+
+def test_slow_runs_are_not_warmed_up(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run longer than warmup_below is kept, not repeated."""
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "[run]\n", "[run]\nwarmup = 1\nwarmup_below = 0.001\n"
+        ),
+        encoding="utf-8",
+    )
+    _commit(project, "bound the warm-up by duration")
+    config = Config.load(project)
+    assert config.run.warmup_below == pytest.approx(0.001)
+
+    calls: list[int] = []
+    real = runner_mod.run_once
+
+    def counting(*args: object, **kwargs: object) -> object:
+        calls.append(1)
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(runner_mod, "run_once", counting)
+    store = Store(config.workspace.db_path)
+    try:
+        rows = load_suite(
+            project / "suite.rc",
+            metrics=config.metrics,
+            regimes=config.policy.regimes,
+        )
+        run_campaign(
+            store,
+            config,
+            variants=[
+                Variant(ref="HEAD", label="baseline"),
+                Variant(ref="HEAD", label="variant"),
+            ],
+            rows=rows[:1],
+            rounds=1,
+            reps=2,
+            threads=1,
+        )
+    finally:
+        store.close()
+    # Every sample is well above 1 ms, so nothing is discarded: 2
+    # variants x 1 round x 2 reps = 4 executions, 4 samples.
+    assert len(calls) == 4

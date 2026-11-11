@@ -62,48 +62,75 @@ def _row_params(rows: list[BenchRow], config: Config) -> dict[str, object]:
     }
 
 
-def _warm_up(
+def _sampled_run(
     workspace: Workspace,
     config: Config,
-    rows: list[BenchRow],
-    trees: list[build.BuildTree],
+    tree: build.BuildTree,
+    row: BenchRow,
     *,
+    warmed: dict[tuple[str, str], int],
     threads: int,
     inputs: Mapping[str, str] | None,
-    fixtures: Mapping[str, Mapping[str, str]],
+    fixtures: Mapping[str, str] | None,
     gpus: str | None,
-) -> None:
-    """Run each row once per variant and throw the result away.
+) -> runner.Sample:
+    """Run one row, discarding a cold short run if warm-up is configured.
 
-    A program's first execution often pays a one-off cost that never
-    returns: building a cache, faulting a large input into page cache, or
-    JIT warm-up. Measured cold, that sample is a large outlier at the
-    start of every arm; it inflates the variance enormously and hides
-    real effects. The cost is one extra execution per row per variant.
+    Warm-up only makes sense for a *short* run, where a one-off cost
+    (building a cache, faulting an input into page cache) is a large
+    fraction of the sample, and re-running a fraction of a second is
+    cheap. For a run that takes minutes the one-off cost is noise and
+    repeating it wastes hours, so an execution longer than
+    ``[run].warmup_below`` is kept as a sample instead of discarded.
+
+    Args:
+        workspace: Project workspace.
+        config: Project manifest.
+        tree: Built variant.
+        row: Row to run.
+        warmed: Remaining discard budget per (build key, stage).
+        threads: Value for ``@THREADS@``.
+        inputs: Values for ``@INPUT:<id>@``.
+        fixtures: Values for ``@FIXTURE:<name>@``.
+        gpus: Optional container GPU spec.
+
+    Returns:
+        The sample to record.
     """
-    if config.run.warmup <= 0:
-        return
-    for tree in trees:
-        paths = fixtures.get(tree.key)
-        for row in rows:
-            for _ in range(config.run.warmup):
-                sample = runner.run_once(
-                    workspace,
-                    config,
-                    tree,
-                    row,
-                    threads=threads,
-                    inputs=inputs,
-                    fixtures=paths,
-                    gpus=gpus,
-                )
-                logger.info(
-                    "warm-up %s %s: %.6g %s (discarded)",
-                    tree.variant.label,
-                    sample.stage,
-                    sample.value,
-                    sample.unit,
-                )
+    state = warmed
+    while True:
+        sample = runner.run_once(
+            workspace,
+            config,
+            tree,
+            row,
+            threads=threads,
+            inputs=inputs,
+            fixtures=fixtures,
+            gpus=gpus,
+        )
+        key = (tree.key, sample.stage)
+        remaining = state.get(key, config.run.warmup)
+        if remaining > 0 and sample.wall <= config.run.warmup_below:
+            logger.info(
+                "warm-up %s %s: %.3f s <= %.3f s (discarded)",
+                tree.variant.label,
+                sample.stage,
+                sample.wall,
+                config.run.warmup_below,
+            )
+            state[key] = remaining - 1
+            continue
+        if remaining > 0:
+            logger.info(
+                "no warm-up for %s %s: %.3f s > %.3f s",
+                tree.variant.label,
+                sample.stage,
+                sample.wall,
+                config.run.warmup_below,
+            )
+        state[key] = 0
+        return sample
 
 
 def serialized_campaign(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -250,26 +277,18 @@ def run_campaign(
             zip(variants, trees, strict=True)
         )
     }
-    _warm_up(
-        workspace,
-        config,
-        rows,
-        trees,
-        threads=threads,
-        inputs=inputs,
-        fixtures=per_tree_fixtures,
-        gpus=gpus,
-    )
+    warmed: dict[tuple[str, str], int] = {}
     schedule = interleave_schedule(rounds, reps, tuple(labels))
     try:
         for label, round_number, repetition in schedule:
             index, variant, tree = by_label[label]
             for row in rows:
-                sample = runner.run_once(
+                sample = _sampled_run(
                     workspace,
                     config,
                     tree,
                     row,
+                    warmed=warmed,
                     threads=threads,
                     inputs=inputs,
                     fixtures=per_tree_fixtures.get(tree.key, fixtures),

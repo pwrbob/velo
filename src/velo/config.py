@@ -74,6 +74,7 @@ class RunConfig:
     docker_args: tuple[str, ...] = ()
     extra_volumes: tuple[str, ...] = ()
     warmup: int = 0
+    warmup_below: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -182,6 +183,7 @@ class Config:
                 "docker_args": list(self.run.docker_args),
                 "extra_volumes": list(self.run.extra_volumes),
                 "warmup": self.run.warmup,
+                "warmup_below": self.run.warmup_below,
             },
             sort_keys=True,
         )
@@ -278,6 +280,7 @@ class Config:
                 "docker_args": list(self.run.docker_args),
                 "extra_volumes": list(self.run.extra_volumes),
                 "warmup": self.run.warmup,
+                "warmup_below": self.run.warmup_below,
             },
         }
 
@@ -422,6 +425,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
             "docker_args",
             "extra_volumes",
             "warmup",
+            "warmup_below",
         },
     )
     tokens_raw = run_raw.get("tokens", {})
@@ -453,7 +457,12 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
     warmup = int(_as_float(run_raw.get("warmup", 0), "[run].warmup"))
     if warmup < 0:
         raise ConfigError("[run].warmup must be >= 0")
-    run = dataclasses.replace(run, warmup=warmup)
+    warmup_below = _as_float(
+        run_raw.get("warmup_below", 1.0), "[run].warmup_below"
+    )
+    if warmup_below <= 0:
+        raise ConfigError("[run].warmup_below must be > 0 seconds")
+    run = dataclasses.replace(run, warmup=warmup, warmup_below=warmup_below)
     for volume in run.extra_volumes:
         host, sep, _container = volume.partition(":")
         if not sep or not host:

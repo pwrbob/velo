@@ -97,9 +97,13 @@ def run(
     """
     workspace.ensure()
     if scratch:
+        # Inside the container the mount root is /scratch, so the paths
+        # advertised below are /scratch/tmp/<scratch> and
+        # /scratch/home/<scratch>; the host side must be the same
+        # relative path under the mounted directory.
         name = f"tmp/{scratch}"
         home = f"home/{scratch}"
-        target = workspace.tmp_dir / scratch
+        target = workspace.tmp_dir / "tmp" / scratch
         home_dir = workspace.tmp_dir / "home" / scratch
     else:
         name, home = "tmp", "home"
