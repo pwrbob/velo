@@ -63,6 +63,9 @@ exact image recorded with the run.
 - `docs/self-containment.md` — the workspace rules.
 - `docs/gpu/` — offline copies of the GPU kernel and profiling references
   we work from; start at `docs/gpu/README.md` before optimizing GPU code.
+- `docs/cpu/` — CPU references for this server: EPYC/NPS topology, NUMA
+  binding, huge pages, frequency, profiling, and compiler tuning; start
+  at `docs/cpu/README.md` before optimizing CPU code.
 
 ## License
 
