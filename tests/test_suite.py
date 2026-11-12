@@ -44,20 +44,33 @@ def test_empty_suite_is_rejected() -> None:
 
 def test_tokens_expand() -> None:
     text = (
-        "--t @THREADS@ --src @SRC@ --build @BUILD@ @INPUT:a@"
-        " @FIXTURE:f@ @ENV:X@ @CUSTOM@"
+        "--t @THREADS@ --src @SRC@ --build @BUILD@ --scratch @SCRATCH@"
+        " @INPUT:a@ @FIXTURE:f@ @ENV:X@ @CUSTOM@"
     )
     out = expand(
         text,
         threads=8,
         src="/s",
         build="/b",
+        scratch="/sc",
         inputs={"a": "/i"},
         fixtures={"f": "/f"},
         env={"X": "1"},
         extra={"CUSTOM": "ok"},
     )
-    assert out == "--t 8 --src /s --build /b /i /f 1 ok"
+    assert out == "--t 8 --src /s --build /b --scratch /sc /i /f 1 ok"
+
+
+def test_scratch_token_is_the_container_mount_in_a_container() -> None:
+    """A row that drops a temporary file needs a path correct in both modes.
+
+    @ENV:TMPDIR@ expands to a host path, which does not exist inside the
+    container; @SCRATCH@ is the workspace scratch directory on the host
+    and its mount point in a container.
+    """
+    assert expand("@SCRATCH@", scratch="/scratch") == "/scratch"
+    with pytest.raises(TokenError, match="SCRATCH"):
+        expand("@SCRATCH@")
 
 
 def test_missing_token_raises() -> None:

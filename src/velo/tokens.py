@@ -23,6 +23,7 @@ def expand(
     threads: int | None = None,
     src: str | None = None,
     build: str | None = None,
+    scratch: str | None = None,
     inputs: Mapping[str, str] | None = None,
     current_input: str | None = None,
     fixtures: Mapping[str, str] | None = None,
@@ -32,14 +33,18 @@ def expand(
     """Expand every token in ``text``.
 
     Built-in tokens:
-        ``@THREADS@``, ``@SRC@``, ``@BUILD@``, ``@INPUT@``,
-        ``@INPUT:<id>@``, ``@FIXTURE:<name>@``, ``@ENV:<name>@``.
+        ``@THREADS@``, ``@SRC@``, ``@BUILD@``, ``@SCRATCH@``,
+        ``@INPUT@``, ``@INPUT:<id>@``, ``@FIXTURE:<name>@``,
+        ``@ENV:<name>@``.
 
     Args:
         text: String with zero or more tokens.
         threads: Value for ``@THREADS@``.
         src: Value for ``@SRC@``.
         build: Value for ``@BUILD@``.
+        scratch: Value for ``@SCRATCH@``: a writable directory that is
+            correct in both modes (a row that drops a temporary file
+            cannot use ``@ENV:TMPDIR@``, which is a host path).
         inputs: Map of input ids to paths for ``@INPUT:<id>@``.
         current_input: Value for ``@INPUT@``, the input of the run in
             progress (pipeline mode).
@@ -70,6 +75,10 @@ def expand(
             if build is None:
                 raise TokenError("@BUILD@ used but no build tree is set")
             return build
+        if token == "SCRATCH":
+            if scratch is None:
+                raise TokenError("@SCRATCH@ used but no scratch dir is set")
+            return scratch
         if token == "INPUT":
             if current_input is None:
                 raise TokenError("@INPUT@ used but no input is set")

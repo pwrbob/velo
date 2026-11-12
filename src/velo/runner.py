@@ -215,6 +215,9 @@ def run_once(
         expand(
             arg,
             threads=threads,
+            scratch=container.CONTAINER_SCRATCH_MOUNT
+            if config.recipe_for(tree.variant).mode == "container"
+            else str(workspace.tmp_dir),
             src=(
                 config.run.src_template.format(key=tree.key, sha=tree.sha)
                 if config.build.mode == "container"

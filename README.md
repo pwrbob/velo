@@ -22,7 +22,11 @@ written to `/tmp`, and the tool never guesses which container is
 - **Variant** — a source commit plus build flags and environment. Two
   variants can share a commit.
 - **Suite** — a `suite.rc` file of benchmark rows (binary, arguments,
-  tags).
+  tags). A row's arguments may use `@SRC@`, `@BUILD@`, `@THREADS@`,
+  `@SCRATCH@`, `@FIXTURE:<name>@`, `@INPUT:<id>@` and `@ENV:<name>@`;
+  `@SCRATCH@` is the writable scratch directory of the workspace, which
+  is the only such token that is correct in local and container mode
+  alike. See `docs/profile.md`.
 - **Campaign** — one interleaved A/B (or A/B/C) run over a suite.
 - **Comparison** — the statistics of one stage: sample counts, means,
   speedup, Welch p-value, Cohen's d, minimum detectable effect, verdict.
