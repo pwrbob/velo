@@ -29,6 +29,37 @@ significant and `mde_rel` exceeds the row's target (default 1% for
 micro, 5% for pipeline), the verdict is `underpowered`, not `no_diff`.
 A null result requires adequate power.
 
+## Ladders and extrapolation
+
+A pipeline campaign over inputs of increasing size is a ladder, and
+`velo scaling` fits it: `ln T = a + b g(x) + d ln g(x)` per stage, where
+`x` is the size and `g` comes from `--model` (`identity` for a power
+law, or `module:function` for a project model, e.g. the L-function NFS
+cost follows). The fit answers what a single input cannot: the slope
+(how fast the stage grows), the stage mix at a size nobody ran, and the
+fit's own error.
+
+Two rules keep that honest:
+
+- **the curvature term needs four points.** With one point per
+  coefficient the fit interpolates its data exactly and extrapolates
+  nonsense; below four rungs it is fitted without curvature.
+- **read the leave-one-out column first.** It refits without the largest
+  rung and predicts it. If that misses by tens of percent, the
+  extrapolated shares are decoration, whatever the table says. A ladder
+  of three nearby sizes extrapolated two size classes up routinely
+  misses by 20-400%.
+
+```sh
+velo scaling --run 289 --size c60=60 --size c80=80 --size c90=90 \
+    --model velo_scaling:nfs_l --target-size 220 \
+    --stage-sum "filtering=duplicates1,duplicates2,purge,mergetask"
+```
+
+`--stage-sum name=a,b` rolls stages up into the report phase a decision
+is actually about, and `--run` may be repeated to pool campaigns of the
+same configuration.
+
 ## Verdicts
 
 | Verdict | Condition |

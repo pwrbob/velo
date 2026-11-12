@@ -21,6 +21,7 @@ from velo import (
     project,
     report,
     runner,
+    scaling,
 )
 from velo import (
     inputs as inputs_mod,
@@ -463,6 +464,68 @@ def _cmd_project(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_scaling(args: argparse.Namespace) -> int:
+    config = _config(args)
+    store = _open_store(config)
+    try:
+        model = scaling.transform(args.model, config)
+        sums = _parse_stage_sums(args.stage_sum)
+        ladder = scaling.load_ladder(
+            store,
+            args.run,
+            sizes=_parse_sizes(args.size),
+            model=model,
+            sums=sums,
+        )
+        target = args.target_size
+        if target is None:
+            target = max(
+                coordinate
+                for points in ladder.values()
+                for _, coordinate in points
+            )
+        report = scaling.fit_ladder(
+            ladder,
+            model,
+            target_size=target,
+            curvature=not args.no_curvature,
+        )
+        print(scaling.describe(report))
+    finally:
+        store.close()
+    return 0
+
+
+def _parse_sizes(values: list[str] | None) -> dict[str, float]:
+    """Parse ``id=N`` size assignments."""
+    sizes: dict[str, float] = {}
+    for value in values or []:
+        name, sep, text = value.partition("=")
+        if not sep or not name or not text:
+            raise SystemExit(f"--size must be id=N, got {value!r}")
+        try:
+            sizes[name] = float(text)
+        except ValueError:
+            raise SystemExit(f"--size must be id=N, got {value!r}") from None
+    return sizes
+
+
+def _parse_stage_sums(
+    values: list[str] | None,
+) -> dict[str, tuple[str, ...]]:
+    """Parse ``name=stage1,stage2`` roll-ups."""
+    sums: dict[str, tuple[str, ...]] = {}
+    for value in values or []:
+        name, sep, text = value.partition("=")
+        members = tuple(part for part in text.split(",") if part)
+        if not sep or not name or not members:
+            raise SystemExit(
+                f"--stage-sum must be name=stage1,stage2, got {value!r}"
+            )
+        sums[name] = members
+    return sums
+
+
 def _cmd_plan(args: argparse.Namespace) -> int:
     n = samples_per_side(args.mde, args.cv, alpha=args.alpha, power=args.power)
     print(f"samples per side: {n}")
@@ -595,6 +658,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("decide", _cmd_decide),
         ("gate", _cmd_gate),
         ("project", _cmd_project),
+        ("scaling", _cmd_scaling),
         ("plan", _cmd_plan),
         ("report", _cmd_report),
         ("export", _cmd_export),
@@ -691,6 +755,39 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="store the projection for the decision record",
     )
+
+    sca = sub.choices["scaling"]
+    sca.add_argument(
+        "--run",
+        type=int,
+        action="append",
+        required=True,
+        help="pipeline run to read (repeatable: pooled into one ladder)",
+    )
+    sca.add_argument(
+        "--size",
+        action="append",
+        default=[],
+        help="input id -> size, e.g. c60=60 (repeatable)",
+    )
+    sca.add_argument(
+        "--model",
+        default="identity",
+        help="'identity' or module:function mapping a size to a coordinate",
+    )
+    sca.add_argument(
+        "--target-size",
+        type=float,
+        default=None,
+        help="size to share out at (default: the largest rung)",
+    )
+    sca.add_argument(
+        "--stage-sum",
+        action="append",
+        default=[],
+        help="name=stage1,stage2 rolls stages up into one report phase",
+    )
+    sca.add_argument("--no-curvature", action="store_true")
 
     plan = sub.choices["plan"]
     plan.add_argument("--mde", type=float, required=True)
