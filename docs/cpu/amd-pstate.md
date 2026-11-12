@@ -36,8 +36,9 @@ Read the available names from
 | `amd_pstate=passive` | non-autonomous | OS writes the desired performance |
 | `amd_pstate=guided` | guided | OS sets a min/max window; hardware picks inside it |
 
-DPC: passive mode is `amd_pstate` without the EPP driver; active mode
-uses `amd_pstate_epp`. The mode can also be changed through
+In short: passive mode uses the `amd_pstate` driver; active mode uses
+`amd_pstate_epp` and lets the platform apply EPP; guided mode gives the
+platform a min/max window. The mode can also be changed through
 `/sys/devices/system/cpu/amd_pstate/status`.
 
 Preferred cores (`amd-pstate` preferred core) let the scheduler prefer
