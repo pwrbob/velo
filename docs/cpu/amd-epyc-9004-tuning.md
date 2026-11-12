@@ -33,18 +33,22 @@ Local distance is 10, same-socket remote is 12, cross-socket is 32.
 | NPS2 | 2 | compromise: two 48-core nodes, 6 channels each |
 | NPS4 | 4 | locality-sensitive work; what this server uses |
 
-NPS4 gives each 24-core group its own memory channels and L3 slice; it
-also makes placement mistakes more expensive. NPS1 hides some of that
-complexity and can win for bandwidth-bound or pointer-chasing workloads
-whose working set does not fit a node. The choice is a BIOS/reboot
-change, not a runtime flag; record it with any result. Do not compare
-numbers taken under different NPS settings.
+AMD's HPC guide recommends **NPS4** for HPC and highly parallel workloads
+that pin threads and memory; its BIOS guide calls NPS1 the default for
+most workloads and recommends evaluating NPS1 when the workload is not
+NUMA-aware. NPS4 gives each 24-core group its own memory channels and L3
+slice; it also makes placement mistakes more expensive. The choice is a
+BIOS/reboot change, not a runtime flag; record it with any result. Do
+not compare numbers taken under different NPS settings. See
+[amd-58002-hpc-tuning.md](amd-58002-hpc-tuning.md) and
+[amd-58011-bios-workload-tuning.md](amd-58011-bios-workload-tuning.md).
 
 ## SMT
 
-SMT2 is enabled here. SMT adds throughput for independent threads but
-shares L1/L2 and execution resources, so it can hurt cache-sensitive or
-latency-sensitive code. For a controlled benchmark:
+SMT2 is enabled here. AMD's guidance is that SMT is neutral to negative
+for some HPC workloads and "may therefore be best to disable" on EPYC
+9004; it adds throughput for independent threads but shares L1/L2 and
+execution resources. For a controlled benchmark:
 
 - pin to **physical** cores (`0-23` on node 0) when measuring per-core
   performance;
@@ -67,9 +71,11 @@ latency-sensitive code. For a controlled benchmark:
 - **CPPC and CPPC Preferred Cores.** Enable where the OS uses
   `amd-pstate`; preferred cores let the scheduler use the best bins.
   This server currently runs `acpi-cpufreq`, not `amd-pstate`.
-- **Global C-state Control.** Deep C-states save power but add wake-up
-  latency; latency-sensitive benchmarks often disable them. Record
-  whichever state is used.
+- **Global C-state Control.** AMD strongly recommends leaving the
+  global C-state control enabled; for low-latency/low-jitter work,
+  disable **DF C-states** instead. The SUSE guide's
+  `processor.max_cstate=2` is a different lever. Pick one, apply it to
+  both SMT siblings, and record it.
 - **x2APIC on**, **IOMMU as required**, **TSME/SMEE** only if the threat
   model requires it; memory encryption has a performance cost.
 - **DRAM scrub / patrol scrub** can add background memory traffic; if it
@@ -97,10 +103,11 @@ latency-sensitive code. For a controlled benchmark:
 
 ### SLES 15 SP4 host settings
 
-SUSE's *Optimizing Linux for AMD EPYC 9004 with SLES 15 SP4* is the
-best source for the host-level settings; the full transcription is in
-[suse-sles15sp4-epyc-9004.md](suse-sles15sp4-epyc-9004.md). The two
-settings that matter for a latency-sensitive campaign:
+SUSE's *Optimizing Linux for AMD EPYC 9004 with SLES 15 SP4* is a
+useful supplementary OS-level source; the full transcription is in
+[suse-sles15sp4-epyc-9004.md](suse-sles15sp4-epyc-9004.md). AMD's 58002
+and 58011 are the primary hardware/BIOS references. The two settings
+that matter for a latency-sensitive campaign:
 
 - **Governor to `performance`** so the CPU uses the highest frequency as
   soon as it is active: `cpupower frequency-set -g performance`.
@@ -148,6 +155,12 @@ binding order and first touch.
 
 - AMD EPYC 9004 Series Processors Performance Tuning Guide for HPC:
   <https://docs.amd.com/v/u/en-US/58002_amd-epyc-9004-tg-hpc.pdf>
+- AMD, *High Performance Computing (HPC) Tuning Guide for AMD EPYC 9004
+  Series Processors*, publication 58002, revision 1.7 (transcribed in
+  [amd-58002-hpc-tuning.md](amd-58002-hpc-tuning.md)).
+- AMD, *BIOS and Workload Tuning Guide for AMD EPYC 9004 Processors*,
+  publication 58011, revision 1.3 (transcribed in
+  [amd-58011-bios-workload-tuning.md](amd-58011-bios-workload-tuning.md)).
 - SUSE, *Optimizing Linux for AMD EPYC 9004 Series Processors with SUSE
   Linux Enterprise 15 SP4*:
   <https://documentation.suse.com/sbp/tuning-performance/html/SBP-AMD-EPYC-4-SLES15SP4/index.html>

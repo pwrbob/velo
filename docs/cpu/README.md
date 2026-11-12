@@ -50,6 +50,13 @@ node n:   physical 24n .. 24n+23      SMT 192+24n .. 192+24n+23
 
 ## NUMA playbook
 
+AMD's HPC guide recommends **NPS4** for HPC and highly parallel
+workloads that pin threads and memory; it divides each socket into four
+quadrants of 3 CCDs, 3 UMCs and one I/O hub. NPS1 is the default for
+most workloads and is the fallback when the workload is not NUMA-aware.
+See [amd-58002-hpc-tuning.md](amd-58002-hpc-tuning.md) and
+[amd-58011-bios-workload-tuning.md](amd-58011-bios-workload-tuning.md).
+
 | Workload | Command |
 | --- | --- |
 | serial, latency-sensitive | `numactl --physcpubind=0 --membind=0 -- cmd` |
@@ -72,15 +79,37 @@ or pages were allocated before the binding. See
 [linux-numa-memory-policy.md](linux-numa-memory-policy.md) and
 [numactl.md](numactl.md).
 
-AutoNUMA is on by default here. The kernel documentation says that if a
-workload is already bound to nodes, automatic balancing should be
-disabled. Disabling it is an operator action and must be recorded; if it
-stays on, rely on interleaved A/B sampling and say so.
+AutoNUMA is on by default here. It is a kernel balancing mechanism, not
+NUMA itself. For first-class NUMA support, code should use explicit
+placement (CPU affinity and memory policy) rather than rely on the
+kernel's automatic balancing. AMD's HPC guide says most HPC
+applications benefit from disabling NUMA balancing (`echo 0 >
+/proc/sys/kernel/numa_balancing`); that is a statement about automatic
+rebalancing, not about turning off NUMA. If you keep it on, rely on
+interleaved A/B sampling and record it.
 
-The SUSE guide recommends disabling it for latency-sensitive workloads
-(`numa_balancing=disable`); for a bound campaign, either disable it
-before the campaign and record it, or leave it on and rely on the
-interleaved sampling. See [suse-sles15sp4-epyc-9004.md](suse-sles15sp4-epyc-9004.md).
+## Writing NUMA-first code
+
+The hardware is NUMA; treat placement as part of the design, not an
+afterthought.
+
+1. **Allocate after binding.** Bind the thread/process to its node before
+   the first touch of the data it will use. First touch decides the node.
+2. **One worker per node, or one socket per process group.** Give each
+   worker a local arena and local input; do not share hot data across
+   nodes. If threads must share, keep the sharing inside one node or
+   interleave the shared region deliberately.
+3. **Use the OS policy, not APIC-ID guesses.** AMD explicitly warns not
+   to infer topology from APIC ID or CCX ordering. Read
+   `/sys/devices/system/node/node*/cpulist` and use `numactl`,
+   `set_mempolicy(2)`, `mbind(2)` or `libnuma`.
+4. **Align partitions to the page/THP size.** False sharing across a
+   huge page can put one thread's data on a remote node. Pad per-thread
+   regions to at least the THP size.
+5. **Verify.** `numastat -p <pid>` and `/proc/<pid>/numa_maps` should
+   show local hits; a high `other_node` means the placement failed.
+6. **Do not depend on AutoNUMA for correctness or performance.** It is a
+   best-effort migration heuristic; explicit placement is the contract.
 
 ## Huge pages
 
@@ -107,10 +136,13 @@ campaign, and both must be recorded in the campaign note:
   `cpupower frequency-set -g performance`. This is the SUSE
   recommendation for EPYC 9004; see
   [suse-sles15sp4-epyc-9004.md](suse-sles15sp4-epyc-9004.md).
-- **Restrict C-states** to avoid idle-exit latency:
-  `processor.max_cstate=2` on the kernel command line. With SMT, set
-  the idle state on both siblings. The SUSE paper says C2 is the best
-  overall state on EPYC 9004.
+- **C-states:** AMD's BIOS guide says leave **Global C-State Control**
+  enabled and strongly recommends not disabling it; for low-latency or
+  low-jitter work, disable **DF C-states** instead. The SUSE guide
+  suggests `processor.max_cstate=2` for latency-sensitive workloads.
+  These are different levers; pick one, apply it to both SMT siblings,
+  and record it. See [amd-58011-bios-workload-tuning.md](amd-58011-bios-workload-tuning.md)
+  and [amd-58002-hpc-tuning.md](amd-58002-hpc-tuning.md).
 
 Do not change the governor or the C-state limit between A and B; either
 set it before the campaign and keep it, or re-baseline.
@@ -164,8 +196,10 @@ numactl --physcpubind=0-23 --membind=0 \
 | [transparent-hugepages.md](transparent-hugepages.md) | THP controls, madvise, monitoring |
 | [perf-c2c.md](perf-c2c.md) | cacheline contention on AMD IBS |
 | [compiler-tuning.md](compiler-tuning.md) | `-march`/`-mtune`, `-O3`, LTO, PGO |
-| [amd-epyc-9004-tuning.md](amd-epyc-9004-tuning.md) | NPS, SMT, BIOS, memory channels |
-| [suse-sles15sp4-epyc-9004.md](suse-sles15sp4-epyc-9004.md) | SUSE's SLES 15 SP4 tuning guide: governor, C-states, NUMA, binding, THP, mitigations |
+| [amd-58002-hpc-tuning.md](amd-58002-hpc-tuning.md) | AMD 58002 HPC guide: NUMA/NPS, SMT, C-states, THP, NUMA balancing, security |
+| [amd-58011-bios-workload-tuning.md](amd-58011-bios-workload-tuning.md) | AMD 58011 BIOS guide: SMT, C-states, power/determinism, NPS, memory interleaving, link speed |
+| [amd-epyc-9004-tuning.md](amd-epyc-9004-tuning.md) | local EPYC notes: NPS, SMT, BIOS, memory channels |
+| [suse-sles15sp4-epyc-9004.md](suse-sles15sp4-epyc-9004.md) | supplementary OS-level guide: governor, C-states, binding, THP, mitigations |
 
 ## Staleness and copyright
 
@@ -174,6 +208,6 @@ kernel, AMD firmware and tool versions move; re-check the live source
 when a detail matters, and prefer the live page where it differs. The
 files are excerpts for offline reading, not a relicense: copyright
 remains with the kernel community, the man-page authors, the Free
-Software Foundation, and AMD as noted in each file. The local hardware
+Software Foundation, AMD and SUSE as noted in each file. The local hardware
 facts were verified with `lscpu`, `numactl --hardware`, sysfs and
 `/proc/cpuinfo`.

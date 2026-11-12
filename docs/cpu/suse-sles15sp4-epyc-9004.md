@@ -17,7 +17,8 @@ Tuning of compute-intensive workloads on the 4th Generation AMD EPYC 9004
 (Classic and Dense) on SLES 15 SP4. It covers architecture, NUMA and CPU
 binding, memory and interrupt placement, power management, transparent
 huge pages, security mitigations, profiling, and compiler selection. It is
-the best single source for the "set the OS up for this CPU" questions.
+a useful **supplementary** OS-level source; AMD's 58002 and 58011 are the
+primary hardware/BIOS references for this CPU.
 
 ## Architecture
 

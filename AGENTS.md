@@ -51,10 +51,13 @@ server's topology (two EPYC 9654 packages, NPS4, eight NUMA nodes), the
 NUMA/memory-policy playbook, huge pages, frequency control, profiling,
 and compiler tuning. The files under `docs/cpu/` are transcriptions of
 kernel, man-page, GCC, AMD and SUSE documents; their source URLs and
-copyright notes are in each file. The SUSE SLES 15 SP4 guide is
-transcribed in `docs/cpu/suse-sles15sp4-epyc-9004.md`; it covers the
-governor, C-state, NUMA, binding, THP, and mitigation advice for this
-generation.
+copyright notes are in each file. AMD's 58002 (HPC) and 58011 (BIOS and
+workload) guides are the primary hardware/BIOS references, transcribed in
+`docs/cpu/amd-58002-hpc-tuning.md` and
+`docs/cpu/amd-58011-bios-workload-tuning.md`. The SUSE SLES 15 SP4 guide
+is a supplementary OS-level source, transcribed in
+`docs/cpu/suse-sles15sp4-epyc-9004.md`; it covers the governor, C-state,
+NUMA, binding, THP, and mitigation advice for this generation.
 
 Hardware vendor and model names are allowed in `docs/cpu/` because they
 identify the machine being measured. Do not copy them into `velo` code,
