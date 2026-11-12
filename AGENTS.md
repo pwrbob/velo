@@ -50,8 +50,11 @@ proposing, reviewing or accepting a CPU optimization. It records this
 server's topology (two EPYC 9654 packages, NPS4, eight NUMA nodes), the
 NUMA/memory-policy playbook, huge pages, frequency control, profiling,
 and compiler tuning. The files under `docs/cpu/` are transcriptions of
-kernel, man-page, GCC and AMD documents; their source URLs and copyright
-notes are in each file.
+kernel, man-page, GCC, AMD and SUSE documents; their source URLs and
+copyright notes are in each file. The SUSE SLES 15 SP4 guide is
+transcribed in `docs/cpu/suse-sles15sp4-epyc-9004.md`; it covers the
+governor, C-state, NUMA, binding, THP, and mitigation advice for this
+generation.
 
 Hardware vendor and model names are allowed in `docs/cpu/` because they
 identify the machine being measured. Do not copy them into `velo` code,

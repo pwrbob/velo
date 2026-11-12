@@ -56,7 +56,9 @@ latency-sensitive code. For a controlled benchmark:
 ## Memory and BIOS settings that matter
 
 - **Channel interleaving on, all channels populated.** A missing DIMM
-  changes the bandwidth of a whole node.
+  changes the bandwidth of a whole node. SUSE's reference platform used
+  BIOS **Memory Interleaving = Channel** with **4800 MT/s** DDR5; record
+  both when you compare against a published number.
 - **Deterministic Performance / Deterministic Power.** Performance keeps
   frequencies steadier under load; Power trades some of that for
   efficiency. Pick one and keep it for the whole experiment.
@@ -93,6 +95,24 @@ latency-sensitive code. For a controlled benchmark:
   noise on dedicated benchmark cores, but they are boot-time changes and
   must be recorded. The same applies to `systemd` CPU affinity.
 
+### SLES 15 SP4 host settings
+
+SUSE's *Optimizing Linux for AMD EPYC 9004 with SLES 15 SP4* is the
+best source for the host-level settings; the full transcription is in
+[suse-sles15sp4-epyc-9004.md](suse-sles15sp4-epyc-9004.md). The two
+settings that matter for a latency-sensitive campaign:
+
+- **Governor to `performance`** so the CPU uses the highest frequency as
+  soon as it is active: `cpupower frequency-set -g performance`.
+- **C-state limit:** `processor.max_cstate=2` on the kernel command line.
+  The paper says C2 is the best overall state on EPYC 9004; with SMT,
+  set the idle state on both siblings.
+
+The paper does not recommend a specific NPS mode, and it does not
+discuss deterministic performance/power modes or CPPC/EPP. Those are
+BIOS/OS choices covered by the AMD and `amd-pstate` sources; record
+whatever you choose.
+
 ## A practical recipe for this server
 
 ```sh
@@ -128,6 +148,10 @@ binding order and first touch.
 
 - AMD EPYC 9004 Series Processors Performance Tuning Guide for HPC:
   <https://docs.amd.com/v/u/en-US/58002_amd-epyc-9004-tg-hpc.pdf>
+- SUSE, *Optimizing Linux for AMD EPYC 9004 Series Processors with SUSE
+  Linux Enterprise 15 SP4*:
+  <https://documentation.suse.com/sbp/tuning-performance/html/SBP-AMD-EPYC-4-SLES15SP4/index.html>
+  (transcribed in [suse-sles15sp4-epyc-9004.md](suse-sles15sp4-epyc-9004.md)).
 - This server's `/sys/devices/system/node/*/distance`,
   `numactl --hardware`, `lscpu`, and the CPU flags in `/proc/cpuinfo`
   were used to verify the topology above.

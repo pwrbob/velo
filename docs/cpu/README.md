@@ -77,6 +77,11 @@ workload is already bound to nodes, automatic balancing should be
 disabled. Disabling it is an operator action and must be recorded; if it
 stays on, rely on interleaved A/B sampling and say so.
 
+The SUSE guide recommends disabling it for latency-sensitive workloads
+(`numa_balancing=disable`); for a bound campaign, either disable it
+before the campaign and record it, or leave it on and rely on the
+interleaved sampling. See [suse-sles15sp4-epyc-9004.md](suse-sles15sp4-epyc-9004.md).
+
 ## Huge pages
 
 Anonymous THP is `madvise`-only and 2 MB on this host. A large heap that
@@ -93,6 +98,22 @@ EPP, preferred cores) is the modern alternative and is documented in
 [amd-pstate.md](amd-pstate.md). Do not switch drivers or governors in
 the middle of a campaign. `turbostat` can show the effective frequency
 and package power when a result looks surprising.
+
+Two host-level settings are worth trying for a latency-sensitive
+campaign, and both must be recorded in the campaign note:
+
+- **Governor to `performance`** so the CPU uses the highest available
+  frequency as soon as it is active:
+  `cpupower frequency-set -g performance`. This is the SUSE
+  recommendation for EPYC 9004; see
+  [suse-sles15sp4-epyc-9004.md](suse-sles15sp4-epyc-9004.md).
+- **Restrict C-states** to avoid idle-exit latency:
+  `processor.max_cstate=2` on the kernel command line. With SMT, set
+  the idle state on both siblings. The SUSE paper says C2 is the best
+  overall state on EPYC 9004.
+
+Do not change the governor or the C-state limit between A and B; either
+set it before the campaign and keep it, or re-baseline.
 
 ## Profiling
 
@@ -144,6 +165,7 @@ numactl --physcpubind=0-23 --membind=0 \
 | [perf-c2c.md](perf-c2c.md) | cacheline contention on AMD IBS |
 | [compiler-tuning.md](compiler-tuning.md) | `-march`/`-mtune`, `-O3`, LTO, PGO |
 | [amd-epyc-9004-tuning.md](amd-epyc-9004-tuning.md) | NPS, SMT, BIOS, memory channels |
+| [suse-sles15sp4-epyc-9004.md](suse-sles15sp4-epyc-9004.md) | SUSE's SLES 15 SP4 tuning guide: governor, C-states, NUMA, binding, THP, mitigations |
 
 ## Staleness and copyright
 

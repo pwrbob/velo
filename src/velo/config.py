@@ -354,9 +354,7 @@ RECIPE_KEYS = (
 )
 
 
-def _build_recipes(
-    value: Any, default: BuildConfig
-) -> dict[str, BuildConfig]:
+def _build_recipes(value: Any, default: BuildConfig) -> dict[str, BuildConfig]:
     """Parse ``[build.recipes.<name>]`` as overrides of ``[build]``.
 
     A recipe names the toolchain a variant is built with. Every field is
@@ -376,8 +374,7 @@ def _build_recipes(
             raise ConfigError(f"{where} must be a table")
         _unknown(where, raw, set(RECIPE_KEYS))
         recipe = BuildConfig(
-            mode=_as_opt_str(raw.get("mode"), f"{where}.mode")
-            or default.mode,
+            mode=_as_opt_str(raw.get("mode"), f"{where}.mode") or default.mode,
             image=(
                 _as_opt_str(raw.get("image"), f"{where}.image")
                 if "image" in raw

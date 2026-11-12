@@ -21,6 +21,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import log
+from typing import cast
 
 import numpy as np
 
@@ -229,7 +230,8 @@ def transform(
         raise ScalingError(f"model {kind!r} is not callable")
 
     def model(size: float) -> float:
-        value = float(function(size))
+        fn = cast(Callable[[float], float], function)
+        value = float(fn(size))
         if value <= 0:
             raise ScalingError(
                 f"model {kind!r} returned {value} for size {size}"

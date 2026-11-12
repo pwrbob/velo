@@ -814,7 +814,7 @@ def test_a_variant_may_name_its_own_build_recipe(project: Path) -> None:
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
             "[run]\n",
-            '[build.recipes.rust]\n'
+            "[build.recipes.rust]\n"
             'build_cmd = ["rustc", "-O", "-o", "@BUILD@/bench",'
             ' "@SRC@/bench.c"]\n\n[run]\n',
         ),
@@ -833,7 +833,7 @@ def test_recipe_fields_inherit_from_the_default_build(project: Path) -> None:
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
             "[run]\n",
-            '[build.recipes.rust]\n'
+            "[build.recipes.rust]\n"
             'build_cmd = ["cargo", "build", "--release"]\n\n[run]\n',
         ),
         encoding="utf-8",
@@ -854,7 +854,7 @@ def test_a_recipe_without_a_build_command_is_rejected(project: Path) -> None:
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
             "[run]\n",
-            '[build.recipes.empty]\nbuild_cmd = []\nconfigure_cmd = []\n\n'
+            "[build.recipes.empty]\nbuild_cmd = []\nconfigure_cmd = []\n\n"
             "[run]\n",
         ),
         encoding="utf-8",
