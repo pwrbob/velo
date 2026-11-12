@@ -47,6 +47,32 @@ build_cmd = ["cmake", "--build", "@BUILD@", "--target", "@TARGETS@", "-j", "@THR
 Leave `@TARGETS@` out of `build_cmd` (or `targets` empty) to build the
 default target set.
 
+### `[build.recipes.<name>]`
+
+A project whose variants do not all share one toolchain can declare
+alternatives; every recipe field is optional and inherits `[build]`, so
+it only states what differs. A variant selects one with
+`--recipe-a/--recipe-b/--recipe-c` (or `Variant.recipe`), and only the
+recipe in use is hashed into the build key, so editing an unused recipe
+does not invalidate a finished build.
+
+```toml
+[build]
+mode = "container"
+configure_cmd = ["cmake", "-S", "@SRC@", "-B", "@BUILD@"]
+build_cmd = ["cmake", "--build", "@BUILD@", "--target", "@TARGETS@"]
+
+[build.recipes.rust]
+configure_cmd = []
+build_cmd = ["sh", "@SRC@/ci/build-rust.sh", "@SRC@", "@BUILD@", "@TARGETS@"]
+
+# then: velo campaign ... --repo-b ../rust-tree --recipe-b rust
+```
+
+`--recipe-b nope` (an undefined name) is rejected by `doctor` and by
+any command that builds, and a recipe with neither `configure_cmd` nor
+`build_cmd` is rejected at load time.
+
 ## `[run]`
 
 | Key | Type | Default | Meaning |

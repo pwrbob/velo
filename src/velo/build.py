@@ -224,19 +224,25 @@ def ensure_built(
     Raises:
         BuildError: When the ref is unknown or the build fails.
     """
-    if not config.build.build_cmd and not config.build.configure_cmd:
-        raise BuildError("[build] defines no configure_cmd or build_cmd")
+    recipe = config.recipe_for(variant)
+    if not recipe.build_cmd and not recipe.configure_cmd:
+        raise BuildError(
+            f"recipe {variant.recipe or '[build]'!r} defines no"
+            " configure_cmd or build_cmd"
+        )
     repo = config.repo_for(variant)
     if not (repo / ".git").exists():
         raise BuildError(f"source_repo is not a git checkout: {repo}")
     sha = resolve_ref(repo, variant.ref)
-    flags = variant.build_flags or config.build.flags
-    build_env = {**config.build.env, **variant.env}
+    flags = variant.build_flags or recipe.flags
+    build_env = {**recipe.env, **variant.env}
     key = build_key(
         sha,
         flags=flags,
         env=variant.env,
-        config_hash=config.build_config_hash,
+        config_hash=(
+            f"{config.build_config_hash}:{config.recipe_hash(variant)}"
+        ),
         repo=str(repo),
     )
     src = workspace.build_dir / f"{key}.src"
@@ -257,7 +263,7 @@ def ensure_built(
         for name, value in config.run.tokens.items()
     }
     extra["FLAGS"] = flags
-    if config.build.mode == "local":
+    if recipe.mode == "local":
         context = {
             "threads": int(threads),
             "src": str(src),
@@ -265,13 +271,10 @@ def ensure_built(
             "extra": extra,
             "env": workspace.child_env(build_env),
         }
-        for command in (
-            config.build.configure_cmd,
-            config.build.build_cmd,
-        ):
+        for command in (recipe.configure_cmd, recipe.build_cmd):
             if not command:
                 continue
-            argv = expand_command(command, context, config.build.targets)
+            argv = expand_command(command, context, recipe.targets)
             logger.info("build %s: %s", key, " ".join(argv))
             proc = _run_local(
                 argv,
@@ -284,9 +287,11 @@ def ensure_built(
                     f"build {key} failed ({' '.join(command)}):\n"
                     f"{_tail(proc)}"
                 )
-    elif config.build.mode == "container":
-        if not config.build.image:
-            raise BuildError("[build].image is required in container mode")
+    elif recipe.mode == "container":
+        if not recipe.image:
+            raise BuildError(
+                f"recipe {variant.recipe or '[build]'!r} has no image"
+            )
         if not container.available():
             raise BuildError("container mode requires a running docker daemon")
         container_src = config.run.src_template.format(key=key, sha=sha)
@@ -299,18 +304,15 @@ def ensure_built(
             "env": build_env,
         }
         parts: list[str] = []
-        for command in (
-            config.build.configure_cmd,
-            config.build.build_cmd,
-        ):
+        for command in (recipe.configure_cmd, recipe.build_cmd):
             if not command:
                 continue
-            argv = expand_command(command, context, config.build.targets)
+            argv = expand_command(command, context, recipe.targets)
             parts.append(" ".join(shlex.quote(arg) for arg in argv))
         script = " && ".join(parts)
         logger.info("build %s in container: %s", key, script)
         proc = container.run(
-            config.build.image,
+            recipe.image,
             script,
             workspace=workspace,
             workdir=container_build,
@@ -321,7 +323,7 @@ def ensure_built(
         if proc.returncode != 0:
             raise BuildError(f"build {key} failed:\n{_tail(proc)}")
     else:
-        backend = plugins.load("velo.builders", config.build.mode)
+        backend = plugins.load("velo.builders", recipe.mode)
         backend.build(workspace=workspace, config=config, source=src, tree=tree)
 
     marker.write_text(

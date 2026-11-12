@@ -106,12 +106,13 @@ def ensure_fixture(
     if marker.is_file():
         return out
     out.mkdir(parents=True, exist_ok=True)
-    build_env = {**config.build.env, **tree.variant.env}
+    recipe = config.recipe_for(tree.variant)
+    build_env = {**recipe.env, **tree.variant.env}
     extra = {
         "OUT": str(out),
         "FLAGS": tree.variant.build_flags or config.build.flags,
     }
-    if config.build.mode == "container":
+    if recipe.mode == "container":
         extra["OUT"] = f"/scratch/fixtures/{key}"
     args = [
         expand(
@@ -119,12 +120,12 @@ def ensure_fixture(
             threads=threads,
             src=(
                 config.run.src_template.format(key=tree.key, sha=tree.sha)
-                if config.build.mode == "container"
+                if recipe.mode == "container"
                 else str(tree.src)
             ),
             build=(
                 config.run.build_template.format(key=tree.key, sha=tree.sha)
-                if config.build.mode == "container"
+                if recipe.mode == "container"
                 else str(tree.tree)
             ),
             env=workspace.child_env(build_env),
@@ -132,7 +133,7 @@ def ensure_fixture(
         )
         for token in spec.command
     ]
-    if config.build.mode == "container":
+    if recipe.mode == "container":
         if not config.run.image:
             raise FixtureError("[run].image is required in container mode")
         proc = container.run(

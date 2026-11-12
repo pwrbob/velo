@@ -805,3 +805,75 @@ def test_slow_runs_are_not_warmed_up(
     # Every sample is well above 1 ms, so nothing is discarded: 2
     # variants x 1 round x 2 reps = 4 executions, 4 samples.
     assert len(calls) == 4
+
+
+def test_a_variant_may_name_its_own_build_recipe(project: Path) -> None:
+    """A Rust variant in a cmake project brings its own toolchain."""
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "[run]\n",
+            '[build.recipes.rust]\n'
+            'build_cmd = ["rustc", "-O", "-o", "@BUILD@/bench",'
+            ' "@SRC@/bench.c"]\n\n[run]\n',
+        ),
+        encoding="utf-8",
+    )
+    config = Config.load(project)
+    assert set(config.recipes) == {"rust"}
+    assert config.recipe_for(Variant(ref="HEAD", label="a")) is config.build
+    rust = config.recipe_for(Variant(ref="HEAD", label="b", recipe="rust"))
+    assert rust.build_cmd[0] == "rustc"
+    assert rust.mode == config.build.mode
+
+
+def test_recipe_fields_inherit_from_the_default_build(project: Path) -> None:
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "[run]\n",
+            '[build.recipes.rust]\n'
+            'build_cmd = ["cargo", "build", "--release"]\n\n[run]\n',
+        ),
+        encoding="utf-8",
+    )
+    rust = Config.load(project).recipes["rust"]
+    assert rust.mode == "local"
+    assert rust.env == {}
+
+
+def test_an_unknown_recipe_is_rejected(project: Path) -> None:
+    config = Config.load(project)
+    with pytest.raises(ConfigError):
+        config.recipe_for(Variant(ref="HEAD", label="b", recipe="nope"))
+
+
+def test_a_recipe_without_a_build_command_is_rejected(project: Path) -> None:
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "[run]\n",
+            '[build.recipes.empty]\nbuild_cmd = []\nconfigure_cmd = []\n\n'
+            "[run]\n",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError):
+        Config.load(project)
+
+
+def test_the_build_key_follows_the_recipe_in_use(project: Path) -> None:
+    """Editing a recipe no variant uses must not invalidate a build tree."""
+    before = Config.load(project).recipe_hash(Variant(ref="HEAD", label="a"))
+    manifest = project / "velo.toml"
+    text = manifest.read_text(encoding="utf-8").replace(
+        "[run]\n",
+        '[build.recipes.rust]\nbuild_cmd = ["cargo", "build"]\n\n[run]\n',
+    )
+    manifest.write_text(text, encoding="utf-8")
+    config = Config.load(project)
+    assert config.recipe_hash(Variant(ref="HEAD", label="a")) == before
+    assert (
+        config.recipe_hash(Variant(ref="HEAD", label="b", recipe="rust"))
+        != before
+    )

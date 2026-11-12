@@ -88,6 +88,7 @@ def _variants(args: argparse.Namespace) -> list[Variant]:
             build_flags=args.flags_a,
             env=_parse_env(getattr(args, "env_a", None)),
             source_repo=getattr(args, "repo_a", None),
+            recipe=getattr(args, "recipe_a", None),
         ),
         Variant(
             ref=args.ref_b,
@@ -95,19 +96,21 @@ def _variants(args: argparse.Namespace) -> list[Variant]:
             build_flags=args.flags_b,
             env=_parse_env(getattr(args, "env_b", None)),
             source_repo=getattr(args, "repo_b", None),
+            recipe=getattr(args, "recipe_b", None),
         ),
     ]
     extra_flags = getattr(args, "flags_c", None) or []
     extra_repos = getattr(args, "repo_c", None) or []
+    extra_recipes = getattr(args, "recipe_c", None) or []
     for index, ref in enumerate(getattr(args, "ref_c", None) or [], start=3):
-        flags = extra_flags[index - 3] if index - 3 < len(extra_flags) else ""
-        repo = extra_repos[index - 3] if index - 3 < len(extra_repos) else None
+        at = index - 3
         items.append(
             Variant(
                 ref=ref,
                 label=f"variant-{index}",
-                build_flags=flags,
-                source_repo=repo,
+                build_flags=extra_flags[at] if at < len(extra_flags) else "",
+                source_repo=extra_repos[at] if at < len(extra_repos) else None,
+                recipe=extra_recipes[at] if at < len(extra_recipes) else None,
             )
         )
     return items
@@ -762,6 +765,22 @@ def _add_variants(parser: argparse.ArgumentParser) -> None:
         action="append",
         default=[],
         help="git checkout for each --ref-c (repeatable)",
+    )
+    parser.add_argument(
+        "--recipe-a",
+        default=None,
+        help="build recipe for A (default: [build])",
+    )
+    parser.add_argument(
+        "--recipe-b",
+        default=None,
+        help="build recipe for B (default: [build])",
+    )
+    parser.add_argument(
+        "--recipe-c",
+        action="append",
+        default=[],
+        help="build recipe for each --ref-c (repeatable)",
     )
     parser.add_argument("--implementation", default="")
 

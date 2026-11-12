@@ -20,7 +20,7 @@ experiment cheap to run and hard to fool:
 | Term | Meaning |
 | --- | --- |
 | **Project** | A checkout containing `velo.toml`. |
-| **Variant** | `(source_commit, label, build_flags, env, source_repo)`. |
+| **Variant** | `(source_commit, label, build_flags, env, source_repo, recipe)`. |
 | **Build key** | Stable id of a variant's build tree. |
 | **Stage** | The thing a sample measures (usually one suite row). |
 | **Input** | A named, versioned payload for pipeline runs. |
@@ -49,7 +49,11 @@ preflight limit — does not invalidate existing trees.
 
 A variant may name its own checkout (`--repo-a`, `--repo-b`,
 `--repo-c`), so one campaign can compare two refs that live in different
-repositories, for example a C implementation and its rewrite.
+repositories, for example a C implementation and its rewrite. It may
+also name a build recipe (`--recipe-a`, `--recipe-b`, `--recipe-c`,
+declared under `[build.recipes]`), because two checkouts often do not
+share a build system: the key then hashes the recipe in use rather than
+the default one.
 
 ## Lifecycle
 

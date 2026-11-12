@@ -92,6 +92,9 @@ class Variant:
             to the project root. When None, ``[project].source_repo`` is
             used. Part of the build key, so one campaign may compare
             variants built from different checkouts.
+        recipe: Optional name of a ``[build.recipes]`` entry. When None
+            the variant is built with ``[build]``. A different recipe
+            means a different toolchain, so it is part of the build key.
     """
 
     ref: str
@@ -99,6 +102,7 @@ class Variant:
     build_flags: str = ""
     env: dict[str, str] = field(default_factory=dict)
     source_repo: str | None = None
+    recipe: str | None = None
 
 
 @dataclass(frozen=True)

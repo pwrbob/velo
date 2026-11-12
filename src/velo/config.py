@@ -50,7 +50,14 @@ class ProjectConfig:
 
 @dataclass(frozen=True)
 class BuildConfig:
-    """The ``[build]`` table."""
+    """A build recipe: the ``[build]`` table, or one of its recipes.
+
+    A project with more than one toolchain (a C tree built with cmake
+    and a Rust tree built with cargo, say) declares the alternatives
+    under ``[build.recipes]`` and a variant selects one, so a single
+    campaign can compare builds that share nothing but the concept of a
+    build tree.
+    """
 
     mode: str = "local"
     image: str | None = None
@@ -142,6 +149,7 @@ class Config:
     project: ProjectConfig
     state_dir: str
     build: BuildConfig
+    recipes: Mapping[str, BuildConfig]
     run: RunConfig
     metrics: Mapping[str, MetricConfig]
     phases: PhasesConfig
@@ -168,24 +176,51 @@ class Config:
         section (policy thresholds, preflight limits) keeps existing
         build trees valid and does not force a rebuild.
         """
+        payload = {
+            "recipe": _recipe_payload(self.build),
+            "run_image": self.run.image,
+            "src_template": self.run.src_template,
+            "build_template": self.run.build_template,
+            "docker_args": list(self.run.docker_args),
+            "extra_volumes": list(self.run.extra_volumes),
+        }
+        text = json.dumps(payload, sort_keys=True)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+    def recipe_hash(self, variant: Variant | None = None) -> str:
+        """Hash of the build recipe a variant uses.
+
+        Only the recipe in play is hashed, so editing (or adding) another
+        toolchain's recipe keeps existing build trees valid.
+        """
         payload = json.dumps(
-            {
-                "mode": self.build.mode,
-                "image": self.build.image,
-                "configure_cmd": list(self.build.configure_cmd),
-                "build_cmd": list(self.build.build_cmd),
-                "targets": list(self.build.targets),
-                "flags": self.build.flags,
-                "env": dict(sorted(self.build.env.items())),
-                "run_image": self.run.image,
-                "src_template": self.run.src_template,
-                "build_template": self.run.build_template,
-                "docker_args": list(self.run.docker_args),
-                "extra_volumes": list(self.run.extra_volumes),
-            },
-            sort_keys=True,
+            _recipe_payload(self.recipe_for(variant)), sort_keys=True
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+    def recipe_for(self, variant: Variant | None = None) -> BuildConfig:
+        """The build recipe a variant uses.
+
+        Args:
+            variant: Variant naming a recipe; None, or a variant without
+                one, uses ``[build]``.
+
+        Returns:
+            The recipe.
+
+        Raises:
+            ConfigError: When the variant names an unknown recipe.
+        """
+        name = variant.recipe if variant else None
+        if not name:
+            return self.build
+        try:
+            return self.recipes[name]
+        except KeyError:
+            raise ConfigError(
+                f"variant {variant.label if variant else ''} names unknown"
+                f" build recipe {name!r}; defined: {sorted(self.recipes)}"
+            ) from None
 
     def repo_for(self, variant: Variant | None = None) -> Path:
         """Absolute source checkout for a variant.
@@ -308,6 +343,93 @@ def _as_opt_str(value: Any, where: str) -> str | None:
     return _as_str(value, where)
 
 
+RECIPE_KEYS = (
+    "mode",
+    "image",
+    "configure_cmd",
+    "build_cmd",
+    "targets",
+    "flags",
+    "env",
+)
+
+
+def _build_recipes(
+    value: Any, default: BuildConfig
+) -> dict[str, BuildConfig]:
+    """Parse ``[build.recipes.<name>]`` as overrides of ``[build]``.
+
+    A recipe names the toolchain a variant is built with. Every field is
+    optional and inherits ``[build]``, so a Rust recipe in a cmake
+    project only states what differs.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError("[build.recipes] must be a table")
+    recipes: dict[str, BuildConfig] = {}
+    for name, raw in value.items():
+        if not isinstance(name, str) or not name:
+            raise ConfigError("[build.recipes] keys must be strings")
+        where = f"[build.recipes.{name}]"
+        if not isinstance(raw, dict):
+            raise ConfigError(f"{where} must be a table")
+        _unknown(where, raw, set(RECIPE_KEYS))
+        recipe = BuildConfig(
+            mode=_as_opt_str(raw.get("mode"), f"{where}.mode")
+            or default.mode,
+            image=(
+                _as_opt_str(raw.get("image"), f"{where}.image")
+                if "image" in raw
+                else default.image
+            ),
+            configure_cmd=(
+                _as_cmd(raw.get("configure_cmd"), f"{where}.configure_cmd")
+                if "configure_cmd" in raw
+                else default.configure_cmd
+            ),
+            build_cmd=(
+                _as_cmd(raw.get("build_cmd"), f"{where}.build_cmd")
+                if "build_cmd" in raw
+                else default.build_cmd
+            ),
+            targets=(
+                _as_str_list(raw.get("targets"), f"{where}.targets")
+                if "targets" in raw
+                else default.targets
+            ),
+            flags=(
+                (_as_opt_str(raw.get("flags"), f"{where}.flags") or "")
+                if "flags" in raw
+                else default.flags
+            ),
+            env=(
+                _env_table(raw.get("env"), f"{where}.env")
+                if "env" in raw
+                else default.env
+            ),
+        )
+        if recipe.mode == "container" and not recipe.image:
+            raise ConfigError(f"{where}.image is required in container mode")
+        if not recipe.build_cmd and not recipe.configure_cmd:
+            raise ConfigError(f"{where} defines no configure_cmd or build_cmd")
+        recipes[name] = recipe
+    return recipes
+
+
+def _recipe_payload(recipe: BuildConfig) -> dict[str, Any]:
+    """The build-affecting fields of one recipe, for the build key."""
+    return {
+        "mode": recipe.mode,
+        "image": recipe.image,
+        "configure_cmd": list(recipe.configure_cmd),
+        "build_cmd": list(recipe.build_cmd),
+        "targets": list(recipe.targets),
+        "flags": recipe.flags,
+        "env": dict(sorted(recipe.env.items())),
+    }
+
+
 def _as_cmd(value: Any, where: str) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -395,6 +517,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
             "targets",
             "flags",
             "env",
+            "recipes",
         },
     )
     build = BuildConfig(
@@ -408,6 +531,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
     )
     if build.mode == "container" and not build.image:
         raise ConfigError("[build].image is required in container mode")
+    recipes = _build_recipes(build_raw.get("recipes"), build)
 
     run_raw = _table(data, "run", "run")
     _unknown(
@@ -622,6 +746,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
         project=project,
         state_dir=state_dir,
         build=build,
+        recipes=recipes,
         run=run,
         metrics=metrics,
         phases=phases,
