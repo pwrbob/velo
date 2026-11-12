@@ -19,6 +19,7 @@ from velo import (
     metrics,
     pipeline,
 )
+from velo import campaign as campaign_mod
 from velo import project as project_mod
 from velo import runner as runner_mod
 from velo.analyze import compare_runs
@@ -877,3 +878,44 @@ def test_the_build_key_follows_the_recipe_in_use(project: Path) -> None:
         config.recipe_hash(Variant(ref="HEAD", label="b", recipe="rust"))
         != before
     )
+
+
+def test_fixtures_are_built_by_a_tree_that_has_their_inputs(
+    project: Path,
+) -> None:
+    """A variant checkout without the fixture's inputs does not build it.
+
+    A fixture is shared by the whole campaign, so it must be built by the
+    variant that can build it and resolved for all of them.
+    """
+    from velo.build import BuildTree
+    from velo.fixtures import FixtureSpec
+
+    config = Config.load(project)
+    spec = FixtureSpec(
+        name="fb",
+        command=("cc", "-o", "@OUT@/fb", "@SRC@/bench.c"),
+        inputs=("bench.c",),
+    )
+    good = BuildTree(
+        key="good",
+        sha="0" * 40,
+        src=project,
+        tree=project / ".velo" / "build" / "good",
+        variant=Variant(ref="HEAD", label="a"),
+    )
+    empty_src = project.parent / "empty-src"
+    empty_src.mkdir()
+    bad = BuildTree(
+        key="bad",
+        sha="1" * 40,
+        src=empty_src,
+        tree=project / ".velo" / "build" / "bad",
+        variant=Variant(ref="HEAD", label="b"),
+    )
+    good.tree.mkdir(parents=True, exist_ok=True)
+    bad.tree.mkdir(parents=True, exist_ok=True)
+    directory = campaign_mod._fixture_from_any_tree(
+        config.workspace, config, [bad, good], spec, 1
+    )
+    assert (directory / "fb").is_file()

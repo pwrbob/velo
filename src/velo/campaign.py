@@ -11,6 +11,7 @@ import functools
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from velo import (
@@ -23,7 +24,7 @@ from velo import (
     runner,
 )
 from velo.config import Config
-from velo.fixtures import FixtureSpec, ensure_fixture
+from velo.fixtures import FixtureError, FixtureSpec, ensure_fixture
 from velo.interleave import interleave_schedule
 from velo.model import BenchRow, Comparison, Variant
 from velo.store import Store
@@ -145,6 +146,46 @@ def serialized_campaign(func: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
+def _fixture_from_any_tree(
+    workspace: Workspace,
+    config: Config,
+    trees: Sequence[build.BuildTree],
+    spec: FixtureSpec,
+    threads: int,
+) -> Path:
+    """Build a fixture with the first variant that can build it.
+
+    Fixtures are shared by the whole campaign, but a spec may name inputs
+    only one checkout has (a Rust tree has no C factor-base generator),
+    so the tree that provides them is the tree that builds it. The first
+    failure is reported only if no tree succeeds.
+
+    Args:
+        workspace: Project workspace.
+        config: Project manifest.
+        trees: Built variants, baseline first.
+        spec: Fixture to build.
+        threads: Thread count for ``@THREADS@``.
+
+    Returns:
+        The fixture directory.
+
+    Raises:
+        FixtureError: When no variant can build it.
+    """
+    errors: list[str] = []
+    for tree in trees:
+        try:
+            return ensure_fixture(
+                workspace, config, tree, spec, threads=threads
+            )
+        except FixtureError as exc:
+            errors.append(f"{tree.key}: {exc}")
+    raise FixtureError(
+        f"no variant could build fixture {spec.name!r}:\n" + "\n".join(errors)
+    )
+
+
 @serialized_campaign
 def run_campaign(
     store: Store,
@@ -180,8 +221,13 @@ def run_campaign(
         force: Skip the quiet-host refusal.
         inputs: Values for ``@INPUT:<id>@``.
         fixtures: Pre-resolved values for ``@FIXTURE:<name>@``.
-        fixture_specs: Fixture definitions built once, per variant,
-            before any row runs. Their resolved paths take precedence
+        fixture_specs: Fixture definitions built once per campaign,
+            before any row runs, and shared by every variant (the key
+            hashes the command and its input contents, so a fixture with
+            the same inputs is the same artifact). A spec is built with
+            the first variant whose checkout contains its declared
+            inputs, because not every variant can build every fixture: a
+            Rust checkout has no makefb. Resolved paths take precedence
             over ``fixtures``.
         gpus: Optional container GPU spec.
         implementation: Implementation label recorded on runs.
@@ -210,20 +256,18 @@ def run_campaign(
     trees = [
         build.ensure_built(workspace, config, variant) for variant in variants
     ]
-    per_tree_fixtures: dict[str, dict[str, str]] = {}
+    shared_fixtures = dict(fixtures or {})
     if fixture_specs:
-        for tree in trees:
-            paths = dict(fixtures or {})
-            for spec in fixture_specs:
-                directory = ensure_fixture(
-                    workspace, config, tree, spec, threads=threads
-                )
-                paths[spec.name] = (
-                    f"/scratch/fixtures/{directory.name}"
-                    if config.build.mode == "container"
-                    else str(directory)
-                )
-            per_tree_fixtures[tree.key] = paths
+        for spec in fixture_specs:
+            directory = _fixture_from_any_tree(
+                workspace, config, trees, spec, threads
+            )
+            shared_fixtures[spec.name] = (
+                f"/scratch/fixtures/{directory.name}"
+                if config.recipe_for(trees[0].variant).mode == "container"
+                else str(directory)
+            )
+    per_tree_fixtures = {tree.key: dict(shared_fixtures) for tree in trees}
 
     digest = (
         container.image_digest(config.run.image or "")

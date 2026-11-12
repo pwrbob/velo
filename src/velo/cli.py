@@ -251,6 +251,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
         label=args.label,
         build_flags=args.flags,
         source_repo=args.repo,
+        recipe=args.recipe,
     )
     tree = build.ensure_built(
         config.workspace, config, variant, force=args.force
@@ -617,6 +618,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--repo",
         default=None,
         help="git checkout to resolve the ref in (default: the manifest)",
+    )
+    build_parser.add_argument(
+        "--recipe",
+        default=None,
+        help="build recipe to use (default: [build])",
     )
     build_parser.add_argument("--force", action="store_true")
 
