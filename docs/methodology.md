@@ -29,6 +29,22 @@ significant and `mde_rel` exceeds the row's target (default 1% for
 micro, 5% for pipeline), the verdict is `underpowered`, not `no_diff`.
 A null result requires adequate power.
 
+## Fixtures
+
+A fixture is a prepared artifact shared by every variant (`fixtures.rc`):
+a factor base, a frozen input, a matrix. Its key hashes the command and
+the declared inputs' contents, so it is built once and reused.
+
+Two rules matter when the arms are different checkouts:
+
+- a fixture is built by the first variant whose checkout contains its
+  declared inputs, because not every variant can build every fixture
+  (a Rust checkout has no C factor-base generator);
+- `velo campaign --fixture-ref <ref> [--fixture-recipe R] [--fixture-repo P]`
+  names a variant whose only job is producing fixtures. It is built,
+  used for the fixtures, and never measured — which is what makes a
+  campaign between two arms that cannot build their own fixture possible.
+
 ## Ladders and extrapolation
 
 A pipeline campaign over inputs of increasing size is a ladder, and

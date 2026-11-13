@@ -303,6 +303,7 @@ def _cmd_campaign(args: argparse.Namespace) -> int:
             fixture_specs=_load_fixture_specs(
                 config, getattr(args, "fixtures", None)
             ),
+            fixture_variant=_fixture_variant(args),
             gpus=args.gpus,
             implementation=args.implementation,
         )
@@ -322,6 +323,19 @@ def _parse_inputs(values: list[str] | None) -> dict[str, str]:
             raise SystemExit(f"--input must be id=path, got {value!r}")
         mapping[key] = path
     return mapping
+
+
+def _fixture_variant(args: argparse.Namespace) -> Variant | None:
+    """The optional variant built only to produce fixtures."""
+    ref = getattr(args, "fixture_ref", None)
+    if not ref:
+        return None
+    return Variant(
+        ref=ref,
+        label="fixtures",
+        source_repo=getattr(args, "fixture_repo", None),
+        recipe=getattr(args, "fixture_recipe", None),
+    )
 
 
 def _pipeline_inputs(
@@ -699,6 +713,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="id=path, values for @INPUT:<id>@ in micro rows",
     )
+    camp.add_argument(
+        "--fixture-ref",
+        default=None,
+        help="variant built only to produce fixtures (when the arms cannot)",
+    )
+    camp.add_argument("--fixture-recipe", default=None)
+    camp.add_argument("--fixture-repo", default=None)
 
     pipe = sub.choices["pipeline"]
     _add_variants(pipe)

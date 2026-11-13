@@ -26,6 +26,7 @@ from velo.analyze import compare_runs
 from velo.build import build_key
 from velo.campaign import run_campaign
 from velo.config import Config, ConfigError
+from velo.fixtures import FixtureSpec
 from velo.logbook import append_entry
 from velo.model import BenchRow, Variant
 from velo.policy import stage_of_record
@@ -571,7 +572,7 @@ def test_targets_token_reaches_the_build_command(project: Path) -> None:
 def test_metric_kind_may_be_a_project_function(project: Path) -> None:
     """A metric can point at a parser in the project tree."""
     (project / "parsers.py").write_text(
-        "def half(*, stdout, stderr, wall):\n" "    return (wall / 2.0, 's')\n",
+        "def half(*, stdout, stderr, wall):\n    return (wall / 2.0, 's')\n",
         encoding="utf-8",
     )
     manifest = project / "velo.toml"
@@ -814,7 +815,7 @@ def test_a_variant_may_name_its_own_build_recipe(project: Path) -> None:
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
             "[run]\n",
-            '[build.recipes.rust]\n'
+            "[build.recipes.rust]\n"
             'build_cmd = ["rustc", "-O", "-o", "@BUILD@/bench",'
             ' "@SRC@/bench.c"]\n\n[run]\n',
         ),
@@ -833,7 +834,7 @@ def test_recipe_fields_inherit_from_the_default_build(project: Path) -> None:
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
             "[run]\n",
-            '[build.recipes.rust]\n'
+            "[build.recipes.rust]\n"
             'build_cmd = ["cargo", "build", "--release"]\n\n[run]\n',
         ),
         encoding="utf-8",
@@ -854,7 +855,7 @@ def test_a_recipe_without_a_build_command_is_rejected(project: Path) -> None:
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
             "[run]\n",
-            '[build.recipes.empty]\nbuild_cmd = []\nconfigure_cmd = []\n\n'
+            "[build.recipes.empty]\nbuild_cmd = []\nconfigure_cmd = []\n\n"
             "[run]\n",
         ),
         encoding="utf-8",
@@ -919,3 +920,78 @@ def test_fixtures_are_built_by_a_tree_that_has_their_inputs(
         config.workspace, config, [bad, good], spec, 1
     )
     assert (directory / "fb").is_file()
+
+
+def test_a_recipe_owns_a_checkout(tmp_path: Path) -> None:
+    """Naming the checkout selects the toolchain; no flag needed."""
+    project = make_project(tmp_path / "proj")
+    other = make_project(tmp_path / "other")
+    manifest = project / "velo.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "[run]\n",
+            '[build.recipes.rust]\nrepo = "../other"\n'
+            'build_cmd = ["cargo", "build"]\n\n[run]\n',
+        ),
+        encoding="utf-8",
+    )
+    config = Config.load(project)
+    rust = config.recipe_for(
+        Variant(ref="HEAD", label="b", source_repo="../other")
+    )
+    assert rust.build_cmd[0] == "cargo"
+    # a variant without a recipe in the project's own checkout keeps [build]
+    assert config.recipe_for(Variant(ref="HEAD", label="a")) is config.build
+    assert other.exists()
+
+
+def test_a_fixture_variant_builds_what_the_arms_cannot(
+    tmp_path: Path,
+) -> None:
+    """A campaign can name a variant whose only job is making fixtures.
+
+    The arms are two refs of a checkout without the fixture's input, so
+    without the extra variant the campaign would fail before its first
+    row; the variant is built, used for the fixture, and never measured.
+    """
+    project = make_project(tmp_path / "proj")
+    aux = make_project(tmp_path / "aux")
+    (aux / "extra.txt").write_text("fixture input\n", encoding="utf-8")
+    _commit(aux, "add fixture input")
+    config = Config.load(project)
+    rows = load_suite(
+        project / "suite.rc",
+        metrics=config.metrics,
+        regimes=config.policy.regimes,
+    )
+    store = Store(config.workspace.db_path)
+    try:
+        result = run_campaign(
+            store,
+            config,
+            variants=[
+                Variant(ref="HEAD", label="a"),
+                Variant(ref="HEAD", label="b"),
+            ],
+            rows=[rows[0]],
+            rounds=1,
+            reps=1,
+            threads=1,
+            note="fixture variant",
+            force=True,
+            fixture_specs=[
+                FixtureSpec(
+                    name="aux",
+                    command=("cp", "@SRC@/extra.txt", "@OUT@/extra.txt"),
+                    inputs=("extra.txt",),
+                )
+            ],
+            fixture_variant=Variant(
+                ref="HEAD", label="fixtures", source_repo="../aux"
+            ),
+        )
+    finally:
+        store.close()
+    assert result.runs
+    built = list(config.workspace.fixtures_dir.glob("*/extra.txt"))
+    assert built, "the fixture variant did not build the fixture"

@@ -57,6 +57,12 @@ class BuildConfig:
     under ``[build.recipes]`` and a variant selects one, so a single
     campaign can compare builds that share nothing but the concept of a
     build tree.
+
+    A recipe may also name the checkout it belongs to (``repo``). A
+    variant then needs no recipe argument at all: the checkout it is
+    built from picks the toolchain, so ``--repo-b ../rust-tree`` is
+    enough and no campaign can silently build a checkout with the wrong
+    toolchain.
     """
 
     mode: str = "local"
@@ -66,6 +72,7 @@ class BuildConfig:
     targets: tuple[str, ...] = ()
     flags: str = ""
     env: Mapping[str, str] = field(default_factory=dict)
+    repo: str | None = None
 
 
 @dataclass(frozen=True)
@@ -201,9 +208,13 @@ class Config:
     def recipe_for(self, variant: Variant | None = None) -> BuildConfig:
         """The build recipe a variant uses.
 
+        Resolution order: the recipe the variant names, then the recipe
+        that owns the variant's checkout (``repo`` in the recipe), then
+        ``[build]``.
+
         Args:
-            variant: Variant naming a recipe; None, or a variant without
-                one, uses ``[build]``.
+            variant: Variant naming a recipe or a checkout; None means
+                ``[build]``.
 
         Returns:
             The recipe.
@@ -212,15 +223,25 @@ class Config:
             ConfigError: When the variant names an unknown recipe.
         """
         name = variant.recipe if variant else None
-        if not name:
-            return self.build
-        try:
-            return self.recipes[name]
-        except KeyError:
-            raise ConfigError(
-                f"variant {variant.label if variant else ''} names unknown"
-                f" build recipe {name!r}; defined: {sorted(self.recipes)}"
-            ) from None
+        if name:
+            try:
+                return self.recipes[name]
+            except KeyError:
+                raise ConfigError(
+                    f"variant {variant.label if variant else ''} names"
+                    f" unknown build recipe {name!r};"
+                    f" defined: {sorted(self.recipes)}"
+                ) from None
+        if variant is not None:
+            checkout = self.repo_for(variant)
+            for recipe in self.recipes.values():
+                if recipe.repo and self._resolve(recipe.repo) == checkout:
+                    return recipe
+        return self.build
+
+    def _resolve(self, relative: str) -> Path:
+        """Resolve a manifest-relative path against the project root."""
+        return (self.workspace.root / relative).resolve()
 
     def repo_for(self, variant: Variant | None = None) -> Path:
         """Absolute source checkout for a variant.
@@ -351,12 +372,11 @@ RECIPE_KEYS = (
     "targets",
     "flags",
     "env",
+    "repo",
 )
 
 
-def _build_recipes(
-    value: Any, default: BuildConfig
-) -> dict[str, BuildConfig]:
+def _build_recipes(value: Any, default: BuildConfig) -> dict[str, BuildConfig]:
     """Parse ``[build.recipes.<name>]`` as overrides of ``[build]``.
 
     A recipe names the toolchain a variant is built with. Every field is
@@ -376,8 +396,7 @@ def _build_recipes(
             raise ConfigError(f"{where} must be a table")
         _unknown(where, raw, set(RECIPE_KEYS))
         recipe = BuildConfig(
-            mode=_as_opt_str(raw.get("mode"), f"{where}.mode")
-            or default.mode,
+            mode=_as_opt_str(raw.get("mode"), f"{where}.mode") or default.mode,
             image=(
                 _as_opt_str(raw.get("image"), f"{where}.image")
                 if "image" in raw
@@ -408,6 +427,7 @@ def _build_recipes(
                 if "env" in raw
                 else default.env
             ),
+            repo=_as_opt_str(raw.get("repo"), f"{where}.repo"),
         )
         if recipe.mode == "container" and not recipe.image:
             raise ConfigError(f"{where}.image is required in container mode")
@@ -427,6 +447,7 @@ def _recipe_payload(recipe: BuildConfig) -> dict[str, Any]:
         "targets": list(recipe.targets),
         "flags": recipe.flags,
         "env": dict(sorted(recipe.env.items())),
+        "repo": recipe.repo,
     }
 
 
@@ -517,6 +538,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
             "targets",
             "flags",
             "env",
+            "repo",
             "recipes",
         },
     )
@@ -528,6 +550,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
         targets=_as_str_list(build_raw.get("targets"), "targets"),
         flags=_as_opt_str(build_raw.get("flags"), "flags") or "",
         env=_env_table(build_raw.get("env"), "[build].env"),
+        repo=_as_opt_str(build_raw.get("repo"), "[build].repo"),
     )
     if build.mode == "container" and not build.image:
         raise ConfigError("[build].image is required in container mode")
@@ -624,8 +647,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
             )
         if metric.direction not in VALID_DIRECTIONS:
             raise ConfigError(
-                f"[metrics.{name}].direction must be one of"
-                f" {VALID_DIRECTIONS}"
+                f"[metrics.{name}].direction must be one of {VALID_DIRECTIONS}"
             )
         metrics[name] = metric
 
@@ -663,8 +685,7 @@ def parse_config(data: Mapping[str, Any], workspace: Workspace) -> Config:
     )
     if not set(regimes) <= {"small", "large"} or not regimes:
         raise ConfigError(
-            "[policy].regimes must be a non-empty subset of"
-            " ['small', 'large']"
+            "[policy].regimes must be a non-empty subset of ['small', 'large']"
         )
     stage_raw = policy_raw.get("stage_of_record", {})
     if not isinstance(stage_raw, dict):

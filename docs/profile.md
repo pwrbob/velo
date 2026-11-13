@@ -27,6 +27,7 @@ change behavior.
 | `image` | string | none | Container image (required for container mode). |
 | `configure_cmd` | list | none | Optional configure step. Tokens: `@SRC@`, `@BUILD@`. |
 | `build_cmd` | list | none | Build step. Tokens: `@SRC@`, `@BUILD@`, `@THREADS@`, `@FLAGS@`. |
+| `repo` | path | none | Checkout this recipe builds (in `[build.recipes.<name>]`); a variant from it needs no recipe flag. |
 | `targets` | list | `[]` | Targets the build needs; expands to `@TARGETS@` (space-joined). |
 | `flags` | string | `""` | Default build flags, part of the variant identity. |
 | `env` | table | `{}` | Environment variables for build commands. |
@@ -55,6 +56,13 @@ it only states what differs. A variant selects one with
 `--recipe-a/--recipe-b/--recipe-c` (or `Variant.recipe`), and only the
 recipe in use is hashed into the build key, so editing an unused recipe
 does not invalidate a finished build.
+
+A recipe may also name the checkout it belongs to (`repo`, relative to
+the project root). A variant built from that checkout then needs no
+recipe argument at all — `--repo-b ../rust-tree` is enough — so a
+campaign cannot silently configure a checkout with the wrong toolchain.
+The lookup is: the recipe the variant names, then the recipe owning its
+checkout, then `[build]`.
 
 ```toml
 [build]

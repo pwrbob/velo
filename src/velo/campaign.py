@@ -201,6 +201,7 @@ def run_campaign(
     inputs: Mapping[str, str] | None = None,
     fixtures: Mapping[str, str] | None = None,
     fixture_specs: Sequence[FixtureSpec] | None = None,
+    fixture_variant: Variant | None = None,
     gpus: str | None = None,
     implementation: str = "",
     granularity: str = "micro",
@@ -221,6 +222,11 @@ def run_campaign(
         force: Skip the quiet-host refusal.
         inputs: Values for ``@INPUT:<id>@``.
         fixtures: Pre-resolved values for ``@FIXTURE:<name>@``.
+        fixture_variant: Optional extra variant built only to produce
+            fixtures. A campaign whose arms cannot build a fixture (a
+            test arm in a checkout without the tool that makes it) names
+            a variant that can, and the fixture is shared as usual. The
+            variant is never measured.
         fixture_specs: Fixture definitions built once per campaign,
             before any row runs, and shared by every variant (the key
             hashes the command and its input contents, so a fixture with
@@ -258,9 +264,14 @@ def run_campaign(
     ]
     shared_fixtures = dict(fixtures or {})
     if fixture_specs:
+        builders = list(trees)
+        if fixture_variant is not None:
+            builders.insert(
+                0, build.ensure_built(workspace, config, fixture_variant)
+            )
         for spec in fixture_specs:
             directory = _fixture_from_any_tree(
-                workspace, config, trees, spec, threads
+                workspace, config, builders, spec, threads
             )
             shared_fixtures[spec.name] = (
                 f"/scratch/fixtures/{directory.name}"
