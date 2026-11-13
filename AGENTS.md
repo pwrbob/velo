@@ -43,6 +43,36 @@ them with formal statistics, and records decisions.
 - A verdict comes from `velo.analyze`; never from eyeballing numbers.
 - The append-only logbooks are never edited or deleted.
 
+## CPU work
+
+When a project under test runs on CPU, read `docs/cpu/README.md` before
+proposing, reviewing or accepting a CPU optimization. It records this
+server's topology (two EPYC 9654 packages, NPS4, eight NUMA nodes), the
+NUMA/memory-policy playbook, huge pages, frequency control, profiling,
+and compiler tuning. The files under `docs/cpu/` are transcriptions of
+kernel, man-page, GCC, AMD and SUSE documents; their source URLs and
+copyright notes are in each file. AMD's 58002 (HPC) and 58011 (BIOS and
+workload) guides are the primary hardware/BIOS references, transcribed in
+`docs/cpu/amd-58002-hpc-tuning.md` and
+`docs/cpu/amd-58011-bios-workload-tuning.md`. The SUSE SLES 15 SP4 guide
+is a supplementary OS-level source, transcribed in
+`docs/cpu/suse-sles15sp4-epyc-9004.md`; it covers the governor, C-state,
+NUMA, binding, THP, and mitigation advice for this generation.
+
+Hardware vendor and model names are allowed in `docs/cpu/` because they
+identify the machine being measured. Do not copy them into `velo` code,
+tests, or other docs, and do not add a benchmark target's name here.
+
+- Bind the campaign before it allocates: `numactl --physcpubind=...
+  --membind=...` around the whole `velo` command; children inherit it.
+  Record the binding in the campaign note.
+- Keep NPS, SMT, governor, EPP, THP and AutoNUMA constant across A and B.
+  If one changes, re-baseline and record it.
+- The quiet-host check is host-wide; `--force` is for a deliberate
+  shared-host run, not for a binding that leaves other nodes busy.
+- Profile to name a mechanism; the campaign comparison remains the only
+  verdict.
+
 ## GPU work
 
 When a project under test runs on a GPU, extra rules apply. Do not propose,

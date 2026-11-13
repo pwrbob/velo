@@ -53,6 +53,27 @@ the velo checkout itself as their source repository, so run them after
 the first commit. Container mode is available when a project wants the
 exact image recorded with the run.
 
+## Use cases
+
+`velo` is a harness, not a benchmark. The same project, manifest, and
+suite can be pointed at different things:
+
+- **A microbenchmark.** A row in `suite.rc` that runs one binary and
+  measures its wall time. The default `[metrics]` table covers it.
+- **A pipeline.** A command that runs several stages, with a custom
+  extractor that reports per-phase seconds. The `pipeline` command runs
+  the pipeline and compares the stage timings.
+- **A build target.** A CMake project that builds a set of targets
+  (`@TARGETS@`), so the build and the run only cover what the suite
+  needs.
+- **A custom metric.** A plugin that parses a regex, or a custom parser
+  that returns a number. See `docs/plugins.md` for the entry points.
+- **A GPU workload.** A container or local run with a GPU spec, and the
+  GPU references in `docs/gpu/` for the profiling work.
+
+The manifest is the only thing that changes; the engine, the
+statistics, and the policy are the same.
+
 ## Documentation
 
 - `docs/concepts.md` — vocabulary and the campaign lifecycle.
@@ -63,6 +84,9 @@ exact image recorded with the run.
 - `docs/self-containment.md` — the workspace rules.
 - `docs/gpu/` — offline copies of the GPU kernel and profiling references
   we work from; start at `docs/gpu/README.md` before optimizing GPU code.
+- `docs/cpu/` — CPU references for this server: EPYC/NPS topology, NUMA
+  binding, huge pages, frequency, profiling, and compiler tuning; start
+  at `docs/cpu/README.md` before optimizing CPU code.
 
 ## License
 

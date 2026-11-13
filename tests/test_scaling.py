@@ -190,7 +190,5 @@ def test_curvature_needs_four_points() -> None:
 
     fit = fit_phase([10.0, 100.0, 1000.0], [2.0, 20.0, 200.0])
     assert fit.curvature is False
-    fit4 = fit_phase(
-        [10.0, 100.0, 1000.0, 10000.0], [2.0, 20.0, 200.0, 2000.0]
-    )
+    fit4 = fit_phase([10.0, 100.0, 1000.0, 10000.0], [2.0, 20.0, 200.0, 2000.0])
     assert fit4.curvature is True
