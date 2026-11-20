@@ -37,3 +37,16 @@ velo doctor
 
 fails if any resolved path is outside the workspace or points at an
 ambient temp directory, and reports the free space available.
+
+## Generated state and cleanup
+
+`.velo/` is generated and must be ignored by version control. Build trees
+are extracted with `git archive`, which includes tracked files; tracking
+`.velo/` copies the state directory into every build tree and grows
+recursively. Add `.velo/` to `.gitignore` and remove it from history if it
+was tracked.
+
+`velo clean --builds` removes `.velo/build`; `--all` also removes
+`.velo/tmp`, `.velo/fixtures`, and `.velo/logs`. `bench.db` is retained.
+`velo doctor` reports disk usage. Never copy `.velo/` into a build context
+or another workspace.

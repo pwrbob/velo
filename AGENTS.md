@@ -43,6 +43,22 @@ them with formal statistics, and records decisions.
 - A verdict comes from `velo.analyze`; never from eyeballing numbers.
 - The append-only logbooks are never edited or deleted.
 
+### Workspace hygiene
+
+- `.velo/` is generated runtime state. Never commit it; keep `.velo/` in
+  `.gitignore`.
+- Never edit, copy, or archive `.velo/` except through velo commands or an
+  explicit user request. Durable decisions belong in `IMPROVEMENTS.md`,
+  `NEGATIVE.md`, or `UNRESOLVED.md`, not in `.velo/`.
+- After a campaign, run `velo clean --builds` to reclaim space.
+  `velo clean --all` also removes `tmp`, `fixtures`, and `logs`; `bench.db`
+  is retained. Use `--all` only when logs are disposable.
+- Before building or archiving, verify `.velo` is ignored
+  (`git check-ignore .velo`); never include it in a source archive or build
+  context.
+- Check disk usage with `velo doctor`; if `.velo` grows beyond a few GB,
+  clean builds.
+
 ## CPU work
 
 When a project under test runs on CPU, read `docs/cpu/README.md` before

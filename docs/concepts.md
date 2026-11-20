@@ -47,6 +47,10 @@ build (build mode, image, commands, flags, run image and templates).
 Editing an unrelated part of the manifest — a policy threshold, a
 preflight limit — does not invalidate existing trees.
 
+Build trees are extracted with `git archive`; ignored paths are excluded.
+Never track `.velo/`: a tracked state directory is copied into every build
+tree and grows recursively.
+
 A variant may name its own checkout (`--repo-a`, `--repo-b`,
 `--repo-c`), so one campaign can compare two refs that live in different
 repositories, for example a C implementation and its rewrite. It may

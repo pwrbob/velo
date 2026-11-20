@@ -16,6 +16,9 @@ single `.velo/` directory. Nothing is installed on the host, nothing is
 written to `/tmp`, and the tool never guesses which container is
 "important" — you tell it.
 
+`.velo/` is generated state; keep it out of git. Run `velo clean --builds`
+after campaigns to reclaim space.
+
 ## Concepts
 
 - **Project** — a checkout with a `velo.toml` manifest.
