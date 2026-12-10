@@ -26,7 +26,9 @@ them with formal statistics, and records decisions.
   `docs/self-containment.md`.
 - Do not introduce references to other projects, other products, or
   another harness in code, tests, docs, or assets. The name space is
-  `velo` only.
+  `velo` only. `tests/test_no_brand_leak.py` checks names only against
+  a local list (`BRAND_WORDS` or the gitignored `tests/.brand-words`);
+  without one that test is skipped, so the rule is then unchecked.
 
 ## Runtime rules
 
